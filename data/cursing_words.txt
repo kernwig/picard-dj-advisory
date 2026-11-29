@@ -1,0 +1,25 @@
+# Cursing: mild words. Shown as "C" in the code.
+# One word or phrase per line, matched as whole words, case-insensitive.
+# List every inflection and compound you want matched.
+# A word that is also on the profanity list counts as profanity.
+
+hell
+hells
+damn
+damned
+damnit
+dammit
+goddamn
+goddamned
+goddam
+crap
+crappy
+piss
+pissed
+pissing
+ass
+asses
+badass
+jackass
+bastard
+bastards

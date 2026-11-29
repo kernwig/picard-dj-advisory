@@ -1,0 +1,56 @@
+# Profanity: strong words and slurs. Shown as "P" in the code.
+# One word or phrase per line, matched as whole words, case-insensitive.
+# List every inflection and compound you want matched.
+# Some words have harmless meanings (a rooster, a name, a cat). Use the
+# review dialog's Language setting to correct those tracks.
+
+fuck
+fucks
+fucked
+fucker
+fuckers
+fucking
+fuckin
+motherfucker
+motherfuckers
+motherfucking
+motherfuckin
+shit
+shits
+shitty
+shitting
+bullshit
+horseshit
+dipshit
+shithead
+bitch
+bitches
+bitchin
+asshole
+assholes
+cunt
+cunts
+cock
+cocks
+cocksucker
+dick
+dicks
+dickhead
+pussy
+pussies
+prick
+twat
+tits
+titties
+whore
+whores
+slut
+sluts
+nigga
+niggas
+nigger
+niggers
+faggot
+faggots
+fag
+fags

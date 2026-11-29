@@ -115,8 +115,29 @@ Measured on the 11,333 distinct Hot 100 performer strings:
 ## Size and Import
 
 - **Downloads:** about 21 MB (Hot 100) plus about 33 MB (six genre charts, if included) plus 67 Wikipedia pages.
-- **Local database:** the import only keeps, per song and chart, the peak, the first date at the peak, weeks on chart, and year-end ranks. About 73,000 song-chart rows; a few MB.
+- **Local database:** the import keeps, per song and chart, the peak, the first date at the peak, weeks on chart, and year-end ranks. Measured on the full data: 73,290 weekly entries, 6,732 year-end entries, and 95,208 matching keys, in a **15 MB** SQLite file.
+- **Import time, measured:** parsing and aggregating all weekly charts takes about 2 seconds. Downloading the 67 year-end pages takes 3-6 minutes, depending on how much Wikipedia slows the requests.
+- **Matching time, measured:** 0.3 ms per track on average, 1.5 ms at worst, over 20 test tracks. Matching won't slow Picard down.
 - **Tools needed:** only Python's standard library (`csv`, `json`, `html.parser`, `sqlite3`), all available inside Picard.
+
+## Matching Checked Against the Full Data
+
+Results from `core/chartdb.py` on the full database (milestone 2), shown as the comment details they produce:
+
+| Track tags | Details |
+|---|---|
+| The Bangles - Walk Like an Egyptian | `1986#1Hot 1987YE#1Hot` |
+| Whitney Houston - I Will Always Love You | `1992#1Hot 1992#1R&B/Hip-Hop 1992#1Pop 1993YE#1Hot` |
+| Coolio feat. L.V. - Gangsta's Paradise | `1995#1Hot 1995#2R&B/Hip-Hop 1995#17Pop 1995YE#1Hot 1996YE#33Hot` |
+| Queen - Bohemian Rhapsody (Remastered 2011) | `1992#2Hot 2018#4Rock 1976YE#18Hot 1992YE#39Hot` |
+| Garth Brooks - Friends in Low Places | `1990#1Country` |
+| Selena - Amor Prohibido | `1994#1Latin` |
+| Taylor Swift - Love Story (Taylor's Version) | `2021#11Hot` (the re-recording's own history) |
+| Lil Nas X feat. Billy Ray Cyrus - Old Town Road (Remix) | none |
+
+- **Classic songs on newer charts:** the Rock chart started in 2009, so older rock songs appear there only when they came back, such as "Hotel California" (`2016#6Rock`, after Glenn Frey's death). The year shows it was a later return. This is real Billboard data.
+- **A remix that was the hit:** Billboard lists "Old Town Road" under its plain title, even though the remix with Billy Ray Cyrus drove its success. A file titled "(Remix)" doesn't match, because remix markers are kept by design. Such cases can be fixed by hand in the comment.
+- **Fuzzy matching:** among same-artist titles, 101 pairs are close enough to match at the 0.90 threshold. Most are spelling variants of one song ("Reelin' in the Years" and "Reeling in the Years"), which is the intended use. A few are different songs whose titles differ only by a number ("Beat Box 2" and "Beat Box 3"), so titles that both contain numbers must have the same numbers to match.
 
 ## Risks
 

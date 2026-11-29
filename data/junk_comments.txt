@@ -1,0 +1,14 @@
+# Existing comments to drop on the first analysis.
+# One regular expression per line, case-insensitive. A comment is dropped only
+# when the whole comment matches a pattern; comments with any other text are kept.
+
+# Store IDs
+Amazon\.com Song ID:?\s*\d+
+# Bare web addresses
+(https?://|www\.)\S+
+# Ripper and encoder stamps
+(ripped|encoded) (by|with) .+
+exact audio copy.*
+lame\s*[\d.]+.*
+# Sound-check data that ended up in the plain comment field
+([0-9a-f]{8} ?){4,}

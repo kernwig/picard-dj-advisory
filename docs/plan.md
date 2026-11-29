@@ -52,7 +52,7 @@ Discogs and Beatport are not needed.
 - **No third-party Python packages.** Picard 3 has no plugin dependency system yet (an open design question in its plugin docs). The plugin can use only the Python standard library, PyQt6, Picard's API, and libraries Picard itself bundles (such as `mutagen`). So:
   - No `anthropic` SDK: call the Messages API over HTTPS with `web_service.post_url`.
   - No `rapidfuzz`: use `difflib` for fuzzy matching, only on a short list of candidates (see Billboard).
-- **Main thread.** Plugin callbacks run on Picard's user-interface thread. Slow local work (database queries, fuzzy matching) would freeze the window during long runs. Keep each step short, and find out in milestone 3 whether Picard's background-task helper can be used from a plugin. It is not part of the documented plugin API.
+- **Main thread.** Plugin callbacks run on Picard's user-interface thread. Slow local work would freeze the window during long runs. Measured in milestone 2: chart matching takes under 2 ms per track, so only the Billboard import (about 2 seconds of parsing) is a concern. Find out in milestone 3 whether Picard's background-task helper can be used from a plugin. It is not part of the documented plugin API.
 - **Run time.** Picard's web service spaces out requests to the same host, by default at least 1 second apart. Each track's analysis probably takes longer than that anyway. Actual speed is unknown until it runs; the user will report timings, and the time estimates will be tuned from them.
 - **Claude rate limits.** Anthropic limits requests per minute by account tier. Long runs will get "too many requests" (HTTP 429) responses. The plugin waits for the time the response asks for, then retries, instead of failing the track.
 - **API key storage.** `plugin_config` is stored in Picard's config file in the user profile, in plain text. The plugin reads the `ANTHROPIC_API_KEY` environment variable first and only falls back to the options page. The key is never written to the log.
@@ -178,10 +178,10 @@ Masking: the word's first letter, uppercased, followed by `**` (`fucking` -> `F*
 2--- 1999#2R&B/Hip-Hop 1999#14Hot 1999YE#11R&B/Hip-Hop
 1??? 1965#1Hot 1965YE#5Hot NoLyrics
 -C?? H**
--??? 1999#2Country Unchecked
+2??? 1999#2Country Unchecked
 5--- 1969#5Hot Instrumental
 --Dh DRUGS Self-harm
---c- Crime
+---c Crime
 ----
 ---- / Warmup opener / ends cold
 ```
@@ -348,7 +348,7 @@ picard-dj-advisory/             # the plugin; a git repo, since Picard 3 install
      - Install a minimal local plugin (one menu action) to learn the install and update loop.
    - **Mixxx Mac:** copy over the saved test files. Confirm Mixxx shows the comment after **Import Metadata from File Tags**, search finds it regardless of case, and Mixxx doesn't write it back.
    - **End user's Windows PC (can wait until a test build exists):** install Picard 3, rip one CD as MP3 with Windows Media Player Legacy, then Lookup CD, review, and Save. Then repeat the plugin install loop on Windows.
-2. **Pure logic, in parallel with milestone 1:** the parts with no Picard imports, with tests: comment building and parsing, word detection, and Billboard import and matching.
+2. **Pure logic: done.** `core/` has comment building and parsing, word detection, normalization, and the chart database (parsers, builder, matching), with 107 tests. The examples in this plan's Comment Format section are reproduced exactly by a test. Matching was checked against the full chart data; results are in `research/billboard-data.md`.
 3. **Plugin skeleton:** MANIFEST, options page, cache, job queue. Find out whether Picard's background-task helper is usable from a plugin.
 4. **Comment pipeline in Picard:** lyrics (embedded and LRCLIB), the **Analyze** action, and the review dialog.
 5. **Themes:** Claude call, with evidence and overrides in the review dialog.

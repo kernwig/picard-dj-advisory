@@ -1,0 +1,229 @@
+"""Build and parse the advisory comment.
+
+Format (see docs/plan.md, "Comment Format"):
+
+    <code> <details>[ / <existing comment>]
+
+The code is always 4 characters. The details are single words separated by
+spaces. The existing comment, if any, follows " / ".
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from typing import Iterable
+
+from .language import CLEAN, CURSING, PROFANITY, masked_words
+
+SEPARATOR = " / "
+CODE_RE = re.compile(r"^[1-9?-][-CP?][-aAdD?][-MSVhcg?](?: |$)")
+
+# Chart short names in tie-break order: the Hot 100 first.
+CHART_ORDER = ("Hot", "Country", "R&B/Hip-Hop", "Latin", "Pop", "Rock", "Dance/Electronic")
+
+NONE, PASSING, PERVASIVE = "none", "passing", "pervasive"
+SUBSTANCE_LEVELS = (NONE, PASSING, PERVASIVE)
+
+# Mature themes in precedence order, with the word used in the details.
+THEMES = (
+    ("sex", "Sex"),
+    ("violence", "Violence"),
+    ("self_harm", "Self-harm"),
+    ("crime", "Crime"),
+    ("gambling", "Gambling"),
+)
+THEME_KEYS = tuple(key for key, _ in THEMES)
+
+# Lyrics outcomes.
+LYRICS_FOUND = "found"
+LYRICS_NONE = "none"  # looked up, none exist
+LYRICS_INSTRUMENTAL = "instrumental"
+LYRICS_FAILED = "failed"  # lookup errored
+LYRICS_PENDING = "pending"  # not looked up yet
+
+
+@dataclass(frozen=True)
+class WeeklyPeak:
+    chart: str  # short name, e.g. "Hot"
+    peak: int
+    year: int  # year the peak was first reached
+
+
+@dataclass(frozen=True)
+class YearEndRank:
+    chart: str
+    year: int
+    rank: int
+
+
+@dataclass
+class Findings:
+    """Final values for one track, after overrides have been applied.
+
+    None means "unknown": the step hasn't run, was skipped, or failed.
+    """
+
+    # Billboard. None means no chart data is imported.
+    weekly: list[WeeklyPeak] | None = None
+    year_end: list[YearEndRank] = field(default_factory=list)
+
+    lyrics: str = LYRICS_PENDING
+
+    # Language: PROFANITY, CURSING, or CLEAN, plus the words found.
+    language: str | None = None
+    profanity_words: list[str] = field(default_factory=list)
+    cursing_words: list[str] = field(default_factory=list)
+
+    # Substances: NONE, PASSING, or PERVASIVE. None if not classified.
+    drugs: str | None = None
+    alcohol: str | None = None
+
+    # Mature themes present (keys from THEME_KEYS). None if not classified.
+    themes: set[str] | None = None
+
+    # True when a step errored after its retries.
+    failed: bool = False
+
+
+def _chart_rank(chart: str) -> int:
+    return CHART_ORDER.index(chart) if chart in CHART_ORDER else len(CHART_ORDER)
+
+
+def _code_billboard(f: Findings) -> str:
+    if f.weekly is None:
+        return "?"
+    peaks = [w.peak for w in f.weekly]
+    best = min(peaks) if peaks else None
+    return str(best) if best is not None and best <= 9 else "-"
+
+
+def _instrumental(f: Findings) -> bool:
+    return f.lyrics == LYRICS_INSTRUMENTAL
+
+
+def _code_language(f: Findings) -> str:
+    if _instrumental(f):
+        return CLEAN
+    return f.language if f.language in (PROFANITY, CURSING, CLEAN) else "?"
+
+
+def _code_substances(f: Findings) -> str:
+    if _instrumental(f):
+        return "-"
+    if f.drugs is None or f.alcohol is None:
+        return "?"
+    if f.drugs != NONE and f.alcohol != NONE:
+        return "D"
+    if f.drugs == PERVASIVE:
+        return "D"
+    if f.drugs == PASSING:
+        return "d"
+    if f.alcohol == PERVASIVE:
+        return "A"
+    if f.alcohol == PASSING:
+        return "a"
+    return "-"
+
+
+def _code_themes(f: Findings) -> str:
+    if _instrumental(f):
+        return "-"
+    if f.themes is None:
+        return "?"
+    if "sex" in f.themes and "violence" in f.themes:
+        return "M"
+    for key, letter in (("sex", "S"), ("violence", "V"), ("self_harm", "h"), ("crime", "c"), ("gambling", "g")):
+        if key in f.themes:
+            return letter
+    return "-"
+
+
+def build_code(f: Findings) -> str:
+    return _code_billboard(f) + _code_language(f) + _code_substances(f) + _code_themes(f)
+
+
+def _billboard_details(f: Findings) -> list[str]:
+    words: list[str] = []
+    weekly = sorted(f.weekly or [], key=lambda w: (w.peak, _chart_rank(w.chart), w.year))
+    words += [f"{w.year}#{w.peak}{w.chart}" for w in weekly]
+    year_end = sorted(f.year_end, key=lambda y: (y.year, _chart_rank(y.chart), y.rank))
+    words += [f"{y.year}YE#{y.rank}{y.chart}" for y in year_end]
+    return words
+
+
+def _language_details(f: Findings) -> list[str]:
+    if _instrumental(f):
+        return ["Instrumental"]
+    words: list[str] = []
+    if f.language in (PROFANITY, CURSING):
+        words += masked_words(f.profanity_words, f.cursing_words)
+    if f.lyrics == LYRICS_NONE:
+        words.append("NoLyrics")
+    return words
+
+
+def _substance_word(name: str, level: str | None) -> list[str]:
+    if level == PERVASIVE:
+        return [name.upper()]
+    if level == PASSING:
+        return [name.lower()]
+    return []
+
+
+def _theme_details(f: Findings) -> list[str]:
+    if _instrumental(f) or not f.themes:
+        return []
+    return [word for key, word in THEMES if key in f.themes]
+
+
+def build_details(f: Findings) -> list[str]:
+    words = _billboard_details(f) + _language_details(f)
+    if not _instrumental(f):
+        words += _substance_word("drugs", f.drugs) + _substance_word("alcohol", f.alcohol)
+    words += _theme_details(f)
+    if f.failed:
+        words.append("Unchecked")
+    return words
+
+
+def build_comment(f: Findings, note: str = "") -> str:
+    """The full comment: code, details, then the existing comment after ' / '."""
+    text = build_code(f)
+    details = build_details(f)
+    if details:
+        text += " " + " ".join(details)
+    note = note.strip()
+    if note:
+        text += SEPARATOR + note
+    return text
+
+
+def is_generated(comment: str) -> bool:
+    """True if the comment starts with an advisory code."""
+    return bool(CODE_RE.match(comment or ""))
+
+
+def compile_junk_patterns(lines: Iterable[str]) -> list[re.Pattern[str]]:
+    """One regular expression per line; blank lines and '#' comment lines are skipped."""
+    patterns = []
+    for line in lines:
+        line = line.strip()
+        if line and not line.startswith("#"):
+            patterns.append(re.compile(line, re.IGNORECASE))
+    return patterns
+
+
+def existing_note(comment: str, junk: Iterable[re.Pattern[str]] = ()) -> tuple[str, str]:
+    """Split the current comment into (note to keep, junk dropped).
+
+    - A generated comment keeps only the text after the first ' / '.
+    - Any other comment is kept whole, unless all of it matches a junk pattern.
+    """
+    comment = (comment or "").strip()
+    if is_generated(comment):
+        _, sep, note = comment.partition(SEPARATOR)
+        return (note.strip() if sep else ""), ""
+    if comment and any(p.fullmatch(comment) for p in junk):
+        return "", comment
+    return comment, ""

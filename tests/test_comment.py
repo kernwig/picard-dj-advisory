@@ -1,0 +1,246 @@
+import pytest
+from conftest import DATA
+
+from core.comment import (
+    LYRICS_FAILED,
+    LYRICS_FOUND,
+    LYRICS_INSTRUMENTAL,
+    LYRICS_NONE,
+    NONE,
+    PASSING,
+    PERVASIVE,
+    Findings,
+    WeeklyPeak,
+    YearEndRank,
+    build_code,
+    build_comment,
+    compile_junk_patterns,
+    existing_note,
+    is_generated,
+)
+from core.language import CLEAN, CURSING, PROFANITY
+
+
+def clean(**kw):
+    """A fully analyzed clean track with no chart history, adjusted by kw."""
+    base = dict(
+        weekly=[],
+        lyrics=LYRICS_FOUND,
+        language=CLEAN,
+        drugs=NONE,
+        alcohol=NONE,
+        themes=set(),
+    )
+    base.update(kw)
+    return Findings(**base)
+
+
+# --- The examples in docs/plan.md, reproduced exactly --------------------------
+
+
+def test_plan_examples():
+    examples = [
+        (
+            clean(
+                weekly=[WeeklyPeak("Hot", 3, 1987)],
+                year_end=[YearEndRank("Hot", 1987, 24)],
+                language=CURSING,
+                cursing_words=["hell"],
+            ),
+            "",
+            "3C-- 1987#3Hot 1987YE#24Hot H**",
+        ),
+        (
+            clean(
+                language=PROFANITY,
+                profanity_words=["fuck", "shit"],
+                cursing_words=["damn"],
+                drugs=PASSING,
+                alcohol=PERVASIVE,
+                themes={"sex", "violence"},
+            ),
+            "",
+            "-PDM F** S** D** drugs ALCOHOL Sex Violence",
+        ),
+        (
+            clean(weekly=[WeeklyPeak("Country", 7, 1994)], alcohol=PASSING),
+            "Warmup opener",
+            "7-a- 1994#7Country alcohol / Warmup opener",
+        ),
+        (
+            clean(
+                weekly=[WeeklyPeak("Hot", 14, 1999), WeeklyPeak("R&B/Hip-Hop", 2, 1999)],
+                year_end=[YearEndRank("R&B/Hip-Hop", 1999, 11)],
+            ),
+            "",
+            "2--- 1999#2R&B/Hip-Hop 1999#14Hot 1999YE#11R&B/Hip-Hop",
+        ),
+        (
+            Findings(
+                weekly=[WeeklyPeak("Hot", 1, 1965)],
+                year_end=[YearEndRank("Hot", 1965, 5)],
+                lyrics=LYRICS_NONE,
+            ),
+            "",
+            "1??? 1965#1Hot 1965YE#5Hot NoLyrics",
+        ),
+        (
+            # No API key: themes skipped, not a failure.
+            Findings(weekly=[], lyrics=LYRICS_FOUND, language=CURSING, cursing_words=["hell"]),
+            "",
+            "-C?? H**",
+        ),
+        (
+            # Lyrics lookup failed.
+            Findings(weekly=[WeeklyPeak("Country", 2, 1999)], lyrics=LYRICS_FAILED, failed=True),
+            "",
+            "2??? 1999#2Country Unchecked",
+        ),
+        (
+            Findings(weekly=[WeeklyPeak("Hot", 5, 1969)], lyrics=LYRICS_INSTRUMENTAL),
+            "",
+            "5--- 1969#5Hot Instrumental",
+        ),
+        (clean(drugs=PERVASIVE, themes={"self_harm"}), "", "--Dh DRUGS Self-harm"),
+        (clean(themes={"crime"}), "", "---c Crime"),
+        (clean(), "", "----"),
+        (clean(), "Warmup opener / ends cold", "---- / Warmup opener / ends cold"),
+    ]
+    for findings, note, expected in examples:
+        assert build_comment(findings, note) == expected
+
+
+# --- Code positions ----------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "weekly, expected",
+    [(None, "?"), ([], "-"), ([WeeklyPeak("Hot", 10, 1990)], "-"), ([WeeklyPeak("Hot", 9, 1990)], "9")],
+)
+def test_billboard_digit(weekly, expected):
+    assert build_code(clean(weekly=weekly))[0] == expected
+
+
+def test_billboard_digit_uses_best_chart():
+    f = clean(weekly=[WeeklyPeak("Hot", 40, 1990), WeeklyPeak("Country", 1, 1990)])
+    assert build_code(f)[0] == "1"
+
+
+def test_year_end_does_not_affect_digit():
+    f = clean(weekly=[WeeklyPeak("Hot", 12, 1990)], year_end=[YearEndRank("Hot", 1990, 1)])
+    assert build_code(f)[0] == "-"
+
+
+@pytest.mark.parametrize(
+    "drugs, alcohol, expected",
+    [
+        (NONE, NONE, "-"),
+        (NONE, PASSING, "a"),
+        (NONE, PERVASIVE, "A"),
+        (PASSING, NONE, "d"),
+        (PERVASIVE, NONE, "D"),
+        (PASSING, PASSING, "D"),
+        (PASSING, PERVASIVE, "D"),
+        (PERVASIVE, PASSING, "D"),
+        (None, None, "?"),
+    ],
+)
+def test_substance_code(drugs, alcohol, expected):
+    assert build_code(clean(drugs=drugs, alcohol=alcohol))[2] == expected
+
+
+@pytest.mark.parametrize(
+    "themes, expected",
+    [
+        (set(), "-"),
+        ({"sex", "violence", "crime"}, "M"),
+        ({"sex", "gambling"}, "S"),
+        ({"violence", "self_harm"}, "V"),
+        ({"self_harm", "crime"}, "h"),
+        ({"crime", "gambling"}, "c"),
+        ({"gambling"}, "g"),
+        (None, "?"),
+    ],
+)
+def test_theme_code(themes, expected):
+    assert build_code(clean(themes=themes))[3] == expected
+
+
+def test_all_themes_listed_in_precedence_order():
+    f = clean(themes={"gambling", "crime", "self_harm", "violence", "sex"})
+    assert build_comment(f) == "---M Sex Violence Self-harm Crime Gambling"
+
+
+def test_clean_override_lists_no_words():
+    f = clean(language=CLEAN, profanity_words=["fuck"], cursing_words=["hell"])
+    assert build_comment(f) == "----"
+
+
+def test_no_lyrics_with_language_set_by_hand():
+    f = Findings(weekly=[], lyrics=LYRICS_NONE, language=CLEAN)
+    assert build_comment(f) == "--?? NoLyrics"
+
+
+def test_details_never_contain_separator():
+    f = clean(weekly=[WeeklyPeak("R&B/Hip-Hop", 1, 2001)], language=PROFANITY, profanity_words=["shit"])
+    assert " / " not in build_comment(f)
+
+
+def test_generated_comments_parse_as_generated():
+    f = clean(weekly=[WeeklyPeak("Hot", 1, 1965)], lyrics=LYRICS_NONE)
+    assert is_generated(build_comment(f))
+
+
+# --- Existing comment --------------------------------------------------------
+
+
+JUNK = compile_junk_patterns((DATA / "junk_comments.txt").read_text(encoding="utf-8").splitlines())
+
+
+@pytest.mark.parametrize(
+    "comment, note",
+    [
+        ("", ""),
+        ("Warmup opener", "Warmup opener"),
+        ("Intro / outro edit", "Intro / outro edit"),  # first run keeps slashes
+        ("3C-- 1987#3Hot H**", ""),
+        ("3C-- 1987#3Hot H** / Warmup opener", "Warmup opener"),
+        ("---- / Warmup opener / ends cold", "Warmup opener / ends cold"),
+        ("----", ""),
+        ("  7-a- 1994#7Country alcohol /   Warmup   ", "Warmup"),
+    ],
+)
+def test_existing_note(comment, note):
+    assert existing_note(comment, JUNK) == (note, "")
+
+
+@pytest.mark.parametrize(
+    "comment",
+    [
+        "Amazon.com Song ID: 222397284",
+        "http://www.example.com/music",
+        "www.example.com",
+        "Ripped by EAC",
+        "Encoded with LAME 3.100",
+        "Exact Audio Copy V1.6",
+        "LAME 3.99r",
+        "00000A2C 00000A2C 00003F6E 00003F6E",
+    ],
+)
+def test_junk_comments_dropped(comment):
+    assert existing_note(comment, JUNK) == ("", comment)
+
+
+@pytest.mark.parametrize(
+    "comment",
+    ["Bought at www.example.com", "Great opener", "Created with love", "LAME joke"],
+)
+def test_comments_with_other_text_kept(comment):
+    assert existing_note(comment, JUNK) == (comment, "")
+
+
+def test_round_trip_keeps_note_through_reruns():
+    first = build_comment(clean(alcohol=PASSING), existing_note("Warmup / opener", JUNK)[0])
+    assert first == "--a- alcohol / Warmup / opener"
+    second = build_comment(clean(alcohol=PERVASIVE), existing_note(first, JUNK)[0])
+    assert second == "--A- ALCOHOL / Warmup / opener"
