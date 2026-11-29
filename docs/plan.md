@@ -52,7 +52,7 @@ Discogs and Beatport are not needed.
 - **No third-party Python packages.** Picard 3 has no plugin dependency system yet (an open design question in its plugin docs). The plugin can use only the Python standard library, PyQt6, Picard's API, and libraries Picard itself bundles (such as `mutagen`). So:
   - No `anthropic` SDK: call the Messages API over HTTPS with `web_service.post_url`.
   - No `rapidfuzz`: use `difflib` for fuzzy matching, only on a short list of candidates (see Billboard).
-- **Main thread.** Plugin callbacks run on Picard's user-interface thread. Slow local work (database queries, fuzzy matching) would freeze the window during long runs. Keep each step short, and find out in milestone 2 whether Picard's background-task helper can be used from a plugin. It is not part of the documented plugin API.
+- **Main thread.** Plugin callbacks run on Picard's user-interface thread. Slow local work (database queries, fuzzy matching) would freeze the window during long runs. Keep each step short, and find out in milestone 3 whether Picard's background-task helper can be used from a plugin. It is not part of the documented plugin API.
 - **Run time.** Picard's web service spaces out requests to the same host, by default at least 1 second apart. Each track's analysis probably takes longer than that anyway. Actual speed is unknown until it runs; the user will report timings, and the time estimates will be tuned from them.
 - **Claude rate limits.** Anthropic limits requests per minute by account tier. Long runs will get "too many requests" (HTTP 429) responses. The plugin waits for the time the response asks for, then retries, instead of failing the track.
 - **API key storage.** `plugin_config` is stored in Picard's config file in the user profile, in plain text. The plugin reads the `ANTHROPIC_API_KEY` environment variable first and only falls back to the options page. The key is never written to the log.
@@ -61,6 +61,9 @@ Discogs and Beatport are not needed.
 ## Platform and Target
 
 - **Primary OS:** Windows 11. macOS is supported.
+- **Computers:**
+  - **End user:** Windows 11 with a CD drive, running Picard.
+  - **Development and testing:** a Mac with Picard and ripped MP3s, and a second Mac running Mixxx. Most testing happens on the Macs; the Windows PC confirms the CD workflow and the plugin install.
 - **Players:** any player that reads the ID3 comment. The plugin itself is not tied to one.
 - **Test player: [Mixxx](https://mixxx.org/)**, the user's DJ software, which reads tags with TagLib.
   - Mixxx stores and shows the full comment, but a long comment doesn't fit in the Comment column of the track list. A fixed 4-character code goes first, so the most important findings can be seen at a glance.
@@ -225,7 +228,7 @@ A track is instrumental if any of these sources says so. A manual setting in the
 
 When none of these apply and no lyrics are found, the track stays `?`. Coverage is incomplete: MusicBrainz and LRCLIB only know what contributors have entered. Detecting vocals in the audio itself would need machine-learning libraries that a Picard plugin can't install, so it is out of scope.
 
-### Billboard (`billboard.py`)
+### Billboard (`billboard.py`, `core/chartdb.py`)
 
 - Data sources were chosen in **Phase 0**; findings, coverage, and the chart short-name table are in `research/billboard-data.md`:
   - Weekly Hot 100 from `utdata/rwd-billboard-data`, 1958 to now.
@@ -242,7 +245,7 @@ When none of these apply and no lyrics are found, the track stays `?`. Coverage 
   4. Only if none is found, fuzzy-match with `difflib` among entries that share the first artist's normalized name, with a conservative threshold.
 - Match each track against all charts; no genre mapping is needed.
 
-### Language (`language.py`)
+### Language (`core/language.py`)
 
 - Two default word lists ship with the plugin: `cursing_words.txt` (mild: hell, damn, crap) and `profanity_words.txt` (strong: the f-word, the s-word).
 - The defaults are used, and updated with the plugin, until the user edits a list. **Edit** in the options page first copies that list to the data folder, with a warning that the user's copy will no longer receive updates to the default list. From then on, the user's copy overrides the default. **Restore default** deletes the user's copy.
@@ -262,7 +265,7 @@ When none of these apply and no lyrics are found, the track stays `?`. Coverage 
 - Picard's network timeout (30 seconds by default) applies to Claude calls too.
 - The model ID is a setting. The original plan chose Claude Haiku; confirm the current model ID, pricing, structured-output support, and supported parameters when implementing.
 
-### Comment (`comment.py`)
+### Comment (`core/comment.py`)
 
 - Pure functions to build the comment and to split an existing one into code, details, and existing text. No Picard imports, so they are unit-testable outside Picard.
 - Sets the file's `comment` in Picard's memory and refreshes the item, so Picard shows the change in the metadata view and writes it on Save. Milestone 1 checks whether a matched track's row (and the Advisory column) reads the file's comment or the track's; if the track's, set both.
@@ -310,15 +313,18 @@ picard-dj-advisory/             # the plugin; a git repo, since Picard 3 install
 │   └── research/
 │       └── billboard-data.md   # Phase 0 findings
 ├── MANIFEST.toml
-├── __init__.py
+├── __init__.py                 # Picard entry point: menus, hooks, options page
 ├── jobs.py
 ├── cache.py
 ├── lyrics.py
-├── billboard.py
-├── language.py
+├── billboard.py                # downloads chart data through Picard, then calls core/
 ├── themes.py
-├── comment.py
 ├── options_page.py
+├── core/                       # no Picard or Qt imports; runs and tests outside Picard
+│   ├── normalize.py            # artist and title normalization shared by matching
+│   ├── comment.py              # build and parse the comment
+│   ├── language.py             # word lists, detection, masking
+│   └── chartdb.py              # parse chart data, build the SQLite chart database, match tracks
 ├── ui/
 │   ├── review_dialog.py
 │   └── progress_window.py
@@ -326,25 +332,29 @@ picard-dj-advisory/             # the plugin; a git repo, since Picard 3 install
 │   ├── cursing_words.txt       # defaults; user edits go to the data folder
 │   ├── profanity_words.txt
 │   └── junk_comments.txt       # patterns for existing comments to drop
-└── tests/                      # comment.py, language.py, and billboard matching, run with plain pytest
+└── tests/                      # tests for core/, run with pytest
 ```
+
+`core/` is a separate package so its modules and tests never load Picard. Picard 3 needs Python 3.10 or later, so all code sticks to Python 3.10 features.
 
 ## Milestones
 
 0. **Phase 0, Billboard data research: done.** Findings are in `research/billboard-data.md`. Decisions: use the weekly Hot 100, the year-end Hot 100, and the six genre charts whose data ends in 2018. The secondary Hot 100 source is documented there; if the primary source stops working, the plugin will be updated to use it.
-1. **Windows spike, no plugin code yet:**
-   - Install Picard 3 on Windows 11.
-   - Rip one CD as MP3 with Windows Media Player Legacy, then Lookup CD, review, and Save.
-   - Type a test comment in Picard and save. Confirm Mixxx shows it after **Import Metadata from File Tags**, search finds it regardless of case, and Mixxx doesn't write it back.
-   - Compare one file's tags before and after a Picard save (e.g. with Mp3tag or a mutagen script) to see exactly what changes.
-   - Add the Advisory custom column and check that it shows the comment on both matched tracks and unmatched files. Check that Picard's list filter can search the comment.
-   - Install a minimal local plugin (one menu action) to learn the install and update loop on Windows.
-2. **Plugin skeleton:** MANIFEST, options page, cache, job queue. Find out whether Picard's background-task helper is usable from a plugin.
-3. **Comment pipeline:** `comment.py` and `language.py` with tests, lyrics (embedded and LRCLIB), the **Analyze** action, and the review dialog.
-4. **Themes:** Claude call, with evidence and overrides in the review dialog.
-5. **Billboard:** import and matching, based on Phase 0.
-6. **Auto-analyze on match.**
-7. **Backfill:** progress window, run confirmation, and runs on unmatched files in chunks.
+1. **Environment checks, no plugin code yet.** Split across the three computers:
+   - **Developer Mac (Picard and ripped MP3s), on copies of the MP3s:**
+     - Type a test comment in Picard and save.
+     - Compare one file's tags before and after a Picard save (e.g. with a mutagen script) to see exactly what changes.
+     - Add the Advisory custom column and check that it shows the comment on both matched tracks and unmatched files. Check that Picard's list filter can search the comment.
+     - Install a minimal local plugin (one menu action) to learn the install and update loop.
+   - **Mixxx Mac:** copy over the saved test files. Confirm Mixxx shows the comment after **Import Metadata from File Tags**, search finds it regardless of case, and Mixxx doesn't write it back.
+   - **End user's Windows PC (can wait until a test build exists):** install Picard 3, rip one CD as MP3 with Windows Media Player Legacy, then Lookup CD, review, and Save. Then repeat the plugin install loop on Windows.
+2. **Pure logic, in parallel with milestone 1:** the parts with no Picard imports, with tests: comment building and parsing, word detection, and Billboard import and matching.
+3. **Plugin skeleton:** MANIFEST, options page, cache, job queue. Find out whether Picard's background-task helper is usable from a plugin.
+4. **Comment pipeline in Picard:** lyrics (embedded and LRCLIB), the **Analyze** action, and the review dialog.
+5. **Themes:** Claude call, with evidence and overrides in the review dialog.
+6. **Billboard in Picard:** the import action and matching during Analyze.
+7. **Auto-analyze on match.**
+8. **Backfill:** progress window, run confirmation, and runs on unmatched files in chunks.
 
 ## Decisions
 

@@ -95,7 +95,7 @@ flowchart TD
 ```
 
 Notes:
-- Analysis starts when files are matched to tracks. Files matched together, such as a whole album after Lookup CD, are grouped into one run. A run of more than 10 tracks shows the progress window, and one of more than 22 tracks also asks for confirmation, as for any other run.
+- Analysis starts when files are matched to tracks. Files matched together, such as a whole album after Lookup CD, are grouped into one run. A run of more than 10 tracks shows the progress window, and one of more than 22 uncached tracks also asks for confirmation, as for any other run.
 - The comment appears as each track finishes.
 - If the user corrects the artist or title after matching, the earlier lyrics lookup may be wrong. **Re-analyze** fetches lyrics again using the corrected tags. Billboard matching follows the corrected tags on any **Analyze**.
 - The auto-run can be turned off in the options. Then the user runs **Analyze** on the album.
