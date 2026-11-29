@@ -66,10 +66,10 @@ Tools ▸ DJ Advisory ▸  Import Billboard Data...
 
 ### Advisory column (one-time setup, in the README)
 
-Picard 3's custom columns are defined with Picard scripting. The README tells the user to add one:
-- **Name:** `Advisory`
-- **Script:** `$left(%comment%,4)`
-- **Place:** in both panes, next to Title
+Picard 3's custom columns are defined with Picard scripting, in the **Manage custom columns...** dialog (right-click any column header). The README's Picard Setup section has the steps:
+- **Column Title:** `Advisory`
+- **Expression:** `$left(%comment%,4)`
+- **Add to views:** File view and Album view
 
 The column then shows the 4-character code for every track, and it can be sorted. It shows the first four characters of any comment, so a track that hasn't been analyzed shows the start of its old comment. Milestone 1 checks that it shows the comment on matched tracks as well as unmatched files.
 

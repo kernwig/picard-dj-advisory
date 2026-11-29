@@ -37,6 +37,57 @@ The full format is in [docs/plan.md](docs/plan.md#comment-format).
 - **Lyrics** come from LRCLIB, a free community database, so some songs have none. Instrumental tracks are recognized only when MusicBrainz, LRCLIB, or the title says so.
 - **Themes** (alcohol, drugs, sex, violence, self-harm, crime, gambling) are classified by Claude and need an Anthropic API key. Without a key, everything else still works. The classification can be wrong; every finding can be corrected by hand.
 
+## Picard Setup
+
+Tested with Picard 3.0.5. Settings are under **Options > Options...** (on macOS: **Picard > Settings...**, or **Preferences...** on older macOS).
+
+### Install the plugin
+
+Until DJ Advisory is published, load it from a local copy of this folder, as described under [Development](#development).
+
+### Picard settings
+
+Most of these are Picard's defaults; check them once.
+
+| Options page | Setting | Set to | Why |
+|---|---|---|---|
+| **Tags** | Write tags to files | On (default) | Picard saves the comment and other tags to the files. |
+| **Tags** | Clear existing tags | Off (default) | Keeps tags MusicBrainz doesn't supply, such as BPM and key written by DJ software. |
+| **Tags > ID3** | ID3v2 Version | 2.4 (default) | The version DJ Advisory is tested with. |
+| **Tags > ID3** | ID3v2 text encoding | UTF-8 (default) | Accented characters display correctly. |
+| **Tags > ID3** | Also include ID3v1 tags in the files | On (default) | Kept for old players. ID3v1 holds only 30 characters per field, so its copy of the comment is cut short; players that read ID3v2, including Mixxx, show the full comment. |
+| **File Naming** | Rename files when saving, Move files when saving | Off (default), unless you want Picard to organize files | DJ software finds tracks by file location; renaming or moving them can break its library. |
+| **Metadata** | Use track relationships | **On** (default is off) | Lets Picard mark instrumental recordings, so their code shows `-` instead of `?` for language and themes. Lookups get a little slower, and Picard adds tags such as performers and lyricists. |
+| **Metadata > Genres** | Use genres from MusicBrainz | **On** (default is off) | Without it, Picard doesn't fill in the genre. |
+| **Lookup > Fingerprinting** | Use AcoustID fingerprinting | On (default), with an API key | Identifies tracks by their sound when tags and CD lookup fail. Click **Get API key...** for a free key and paste it in. |
+| **Lookup > CD Lookup** | CD lookup device | Your CD drive | Used by **Tools > Lookup CD**. |
+| **Cover Art** | Embed images into tags | On (default) | DJ software can show the cover. Under **Cover Art > Processing**, **Resize images saved to tags** keeps files small. |
+
+### Advisory column
+
+Add a column that shows each track's 4-character code next to the title:
+1. Right-click any column header in Picard's file or album list and choose **Manage custom columns...**.
+2. Click **New**, then set:
+   - **Column Title:** `Advisory`
+   - **Expression:** `$left(%comment%,4)`
+   - **Add to views:** both File view and Album view
+3. Save and close the dialog.
+
+The column shows the first four characters of any comment, so a track that hasn't been analyzed shows the start of its old comment.
+
+### Claude API key (optional)
+
+Theme classification (alcohol, drugs, sex, violence, and so on) needs an Anthropic API key. Without one, everything else still works, and the code's last two characters show `?`.
+
+Either enter the key in Picard's settings under **Plugins > DJ Advisory**, or set the `ANTHROPIC_API_KEY` environment variable, which keeps the key out of Picard's settings file:
+- **Windows:** **Settings > System > About > Advanced system settings > Environment Variables**, add a user variable, then restart Picard.
+- **macOS:** apps started from the Dock or Finder don't see variables set in a terminal profile. Run `launchctl setenv ANTHROPIC_API_KEY <key>` in Terminal (it lasts until the next restart), then start Picard.
+
+### Mixxx
+
+- After saving tracks that are already in the Mixxx library, select them in Mixxx and use **Import Metadata from File Tags**. A library rescan only adds new files.
+- If Mixxx is set to write its library metadata to file tags, it can overwrite new comments with the copy in its library. Re-import from file tags before editing those tracks in Mixxx.
+
 ## Documentation
 
 | Document | Contents |
@@ -48,11 +99,9 @@ The full format is in [docs/plan.md](docs/plan.md#comment-format).
 
 ## Development
 
-Tested with Picard 3.0.5.
-
 **Load the plugin from this folder** (edits take effect when Picard restarts):
-1. In Picard, open **Options > Plugins** and choose to install a plugin.
-2. On the **Local** tab, select this folder and check **Load in-place (ignore git)**.
+1. In Picard's settings, open **Plugins** and click **Install Plugin...**.
+2. On the **Local** tab, select this folder, check **Load in-place (ignore git)**, and click **Install...**.
 3. Enable DJ Advisory, then restart Picard after each code change.
 
 **Run the tests** (they don't need Picard):

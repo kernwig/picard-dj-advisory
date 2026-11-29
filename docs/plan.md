@@ -221,7 +221,7 @@ Masking: the word's first letter, uppercased, followed by `**` (`fucking` -> `F*
 ### Instrumental detection (`lyrics.py`)
 
 A track is instrumental if any of these sources says so. A manual setting in the review dialog overrides all of them.
-1. **MusicBrainz, through Picard.** Picard sets the `language` tag to `zxx` ("no lyrics") when the MusicBrainz work's language is `zxx` or the recording's performance relationship has the `instrumental` attribute. This needs Picard's "Use track and release relationships" option, which is off by default. Already-tagged files in the backfill may carry the same `zxx` value in their existing language tag.
+1. **MusicBrainz, through Picard.** Picard sets the `language` tag to `zxx` ("no lyrics") when the MusicBrainz work's language is `zxx` or the recording's performance relationship has the `instrumental` attribute. This needs Picard's **Use track relationships** option (Options > Metadata), which is off by default. Already-tagged files in the backfill may carry the same `zxx` value in their existing language tag.
 2. **LRCLIB:** its `instrumental` flag.
 3. **Title:** `Instrumental` as a whole word, e.g. `Song (Instrumental)` or `Song - Instrumental Version`.
 4. **Manual:** a **Mark as Instrumental** action and a checkbox in the review dialog, saved in the cache.
@@ -282,17 +282,9 @@ Designed in `ui-design.md`:
 
 - Anthropic API key (the `ANTHROPIC_API_KEY` environment variable takes priority), model ID with a connection test, word-list editing, Billboard import status and button, the auto-analyze and title-instrumental toggles, and the data folder.
 
-## Picard Settings to Check (for the README)
+## Picard Settings
 
-- **Tags:** ID3v2.4 and UTF-8 (the defaults). "Clear existing tags" stays off (the default).
-- **ID3v1:** keep Picard's default (`write_id3v1 = True`), which writes an ID3v1 tag in addition to the ID3v2.4 tag. ID3v1 holds only 30 Latin-1 characters per field, so its copy of the comment is cut short. Players that read ID3v2, including Mixxx, use the full v2.4 comment.
-- **File naming:** "Rename files" and "Move files" stay off (the defaults), unless wanted.
-- **Cover art:** embed the front cover at a sensible size.
-- **Fingerprinting:** enable AcoustID and add the free API key.
-- **Genres:** turn on "Use genres from MusicBrainz", which is off by default. Without it, Picard doesn't fill in the genre.
-- **Relationships:** turn on "Use track and release relationships" so Picard can mark instrumental recordings (`language` = `zxx`). This also makes lookups slower and adds tags such as performers and lyricists.
-- **Advisory column:** add a custom column named `Advisory` with the script `$left(%comment%,4)`.
-- **Mixxx:** check whether it writes its library metadata back to file tags, and make sure that setting doesn't overwrite new comments with its cached copy.
+The step-by-step setup, with each setting's options page and label as they appear in Picard 3.0.5, is in the README's **Picard Setup** section. In short: keep the tag defaults (ID3v2.4, UTF-8, ID3v1 also written, existing tags not cleared, no renaming or moving), and turn on **Use track relationships** and **Use genres from MusicBrainz**, which are off by default. Also add an AcoustID key and the Advisory custom column.
 
 ## Safety
 
