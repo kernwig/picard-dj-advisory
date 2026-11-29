@@ -52,7 +52,7 @@ Discogs and Beatport are not needed.
 - **No third-party Python packages.** Picard 3 has no plugin dependency system yet (an open design question in its plugin docs). The plugin can use only the Python standard library, PyQt6, Picard's API, and libraries Picard itself bundles (such as `mutagen`). So:
   - No `anthropic` SDK: call the Messages API over HTTPS with `web_service.post_url`.
   - No `rapidfuzz`: use `difflib` for fuzzy matching, only on a short list of candidates (see Billboard).
-- **Main thread.** Plugin callbacks run on Picard's user-interface thread. Slow local work would freeze the window during long runs. Measured in milestone 2: chart matching takes under 2 ms per track, so only the Billboard import (about 2 seconds of parsing) is a concern. Find out in milestone 3 whether Picard's background-task helper can be used from a plugin. It is not part of the documented plugin API.
+- **Main thread.** Plugin callbacks run on Picard's user-interface thread. Slow local work would freeze the window during long runs. Measured in milestone 2: chart matching takes under 2 ms per track, so only the Billboard import (about 2 seconds of parsing) needs to run off the main thread. Found in milestone 3: Picard's background-task helper (`picard.util.thread.run_task`) exists in 3.0.5 but is not part of the plugin API. The plugin uses Qt's own `QThreadPool` instead, which is public and stable, and hands results back to the main thread with a Qt signal. Picard's web service calls stay on the main thread, as Picard requires.
 - **Run time.** Picard's web service spaces out requests to the same host, by default at least 1 second apart. Each track's analysis probably takes longer than that anyway. Actual speed is unknown until it runs; the user will report timings, and the time estimates will be tuned from them.
 - **Claude rate limits.** Anthropic limits requests per minute by account tier. Long runs will get "too many requests" (HTTP 429) responses. The plugin waits for the time the response asks for, then retries, instead of failing the track.
 - **API key storage.** `plugin_config` is stored in Picard's config file in the user profile, in plain text. The plugin reads the `ANTHROPIC_API_KEY` environment variable first and only falls back to the options page. The key is never written to the log.
@@ -196,16 +196,16 @@ Masking: the word's first letter, uppercased, followed by `**` (`fucking` -> `F*
 - `register_file_post_addition_to_track_processor`: auto-analyze when a file is matched. It can be turned off in options.
 - `register_options_page`: settings.
 
-### Job queue (`jobs.py`)
+### Job queue (`core/jobs.py`, with a Qt driver in milestone 4)
 
 - One queue for all runs, whether started automatically or from a menu. A track already queued is not added twice.
 - Picard reports matches one file at a time. Files matched within a short window (about 2 seconds) are grouped into one run, so the track-count rules in `ui-design.md` apply to automatic runs too.
 - Tracks open in the review dialog are held until it closes.
 - Saving while a run is in progress is allowed. Tracks finished after the save show as modified in Picard again and need another Save.
 
-### Cache (`cache.py`)
+### Cache (`core/cache.py`)
 
-- SQLite in a per-user data folder (`QStandardPaths.AppDataLocation`), not in the plugin directory, which Picard treats as read-only.
+- SQLite file `cache.db` in the plugin's data folder: `dj-advisory` inside Picard's own data folder (`QStandardPaths.AppDataLocation`, next to Picard's `plugins3` folder). The plugin directory is read-only to Picard, so nothing is written there.
 - Tables: lyrics (including "not found", "instrumental", and lyrics entered by hand), themes, overrides (from the review dialog, including Billboard exclusions and the manual instrumental flag), and run timings for time estimates.
 - **Keys:** the MusicBrainz recording ID when known, otherwise normalized artist + title + duration. On lookup, durations within 2 seconds count as the same track (rounding would split durations that straddle a boundary, such as 180.9 and 181.1 seconds). When a file gains a recording ID (it gets matched), its entries under the fallback key are moved to the recording ID, so hand-entered lyrics and overrides are kept.
 
@@ -246,7 +246,7 @@ When none of these apply and no lyrics are found, the track stays `?`. Coverage 
   4. Only if none is found, fuzzy-match with `difflib` among entries that share the first artist's normalized name, with a conservative threshold.
 - Match each track against all charts; no genre mapping is needed.
 
-### Language (`core/language.py`)
+### Language (`core/language.py`, `core/wordlists.py`)
 
 - Two default word lists ship with the plugin: `cursing_words.txt` (mild: hell, damn, crap) and `profanity_words.txt` (strong: the f-word, the s-word).
 - The defaults are used, and updated with the plugin, until the user edits a list. **Edit** in the options page first copies that list to the data folder, with a warning that the user's copy will no longer receive updates to the default list. From then on, the user's copy overrides the default. **Restore default** deletes the user's copy.
@@ -315,17 +315,20 @@ picard-dj-advisory/             # the plugin; a git repo, since Picard 3 install
 │       └── billboard-data.md   # Phase 0 findings
 ├── MANIFEST.toml
 ├── __init__.py                 # Picard entry point: menus, hooks, options page
-├── jobs.py
-├── cache.py
-├── lyrics.py
-├── billboard.py                # downloads chart data through Picard, then calls core/
-├── themes.py
+├── settings.py                 # option names, defaults, API key lookup
+├── paths.py                    # data folder and file locations
 ├── options_page.py
+├── lyrics.py                   # LRCLIB lookups through Picard's web service
+├── billboard.py                # downloads chart data through Picard, then calls core/
+├── themes.py                   # Claude calls through Picard's web service
 ├── core/                       # no Picard or Qt imports; runs and tests outside Picard
 │   ├── normalize.py            # artist and title normalization shared by matching
 │   ├── comment.py              # build and parse the comment
-│   ├── language.py             # word lists, detection, masking
-│   └── chartdb.py              # parse chart data, build the SQLite chart database, match tracks
+│   ├── language.py             # word detection and masking
+│   ├── wordlists.py            # default word lists and the user's edited copies
+│   ├── chartdb.py              # parse chart data, build the SQLite chart database, match tracks
+│   ├── cache.py                # lyrics, themes, overrides, and timings in SQLite
+│   └── jobs.py                 # the analysis queue: grouping, holds, thresholds
 ├── ui/
 │   ├── review_dialog.py
 │   └── progress_window.py
@@ -333,10 +336,10 @@ picard-dj-advisory/             # the plugin; a git repo, since Picard 3 install
 │   ├── cursing_words.txt       # defaults; user edits go to the data folder
 │   ├── profanity_words.txt
 │   └── junk_comments.txt       # patterns for existing comments to drop
-└── tests/                      # tests for core/, run with pytest
+└── tests/                      # tests for core/; run with: .venv/bin/python -m pytest tests
 ```
 
-`core/` is a separate package so its modules and tests never load Picard. Picard 3 needs Python 3.10 or later, so all code sticks to Python 3.10 features.
+`core/` is a separate package so its modules and tests never load Picard. Picard 3 needs Python 3.10 or later, so all code sticks to Python 3.10 features. `tests/pytest.ini` makes `tests/` the pytest root, so pytest never imports the plugin's root `__init__.py`.
 
 ## Milestones
 
@@ -350,7 +353,7 @@ picard-dj-advisory/             # the plugin; a git repo, since Picard 3 install
    - **Mixxx Mac:** copy over the saved test files. Confirm Mixxx shows the comment after **Import Metadata from File Tags**, search finds it regardless of case, and Mixxx doesn't write it back.
    - **End user's Windows PC (can wait until a test build exists):** install Picard 3, rip one CD as MP3 with Windows Media Player Legacy, then Lookup CD, review, and Save. Then repeat the plugin install loop on Windows.
 2. **Pure logic: done.** `core/` has comment building and parsing, word detection, normalization, and the chart database (parsers, builder, matching), with tests. The examples in this plan's Comment Format section are reproduced exactly by a test. Matching was checked against the full chart data; results are in `research/billboard-data.md`.
-3. **Plugin skeleton:** MANIFEST, options page, cache, job queue. Find out whether Picard's background-task helper is usable from a plugin.
+3. **Plugin skeleton: done.** `MANIFEST.toml`, `__init__.py`, `settings.py`, `paths.py`, `options_page.py`, and in `core/` the cache, job queue, and word-list copies, with tests. Loading through Picard 3.0.5's own plugin loader and building the options page were checked offscreen. Its menu shows only **Tools > DJ Advisory > Open Data Folder** so far. Background work uses Qt's `QThreadPool` (see Constraints).
 4. **Comment pipeline in Picard:** lyrics (embedded and LRCLIB), the **Analyze** action, and the review dialog.
 5. **Themes:** Claude call, with evidence and overrides in the review dialog.
 6. **Billboard in Picard:** the import action and matching during Analyze.

@@ -2,7 +2,7 @@
 
 A plugin for [MusicBrainz Picard 3](https://picard.musicbrainz.org/) that checks each song's lyrics and Billboard chart history, then writes a short code and summary into the Comment tag. A DJ can see at a glance whether a track was a hit and whether it has cursing, profanity, or adult themes. It works with any player that shows ID3 comments; it is tested with [Mixxx](https://mixxx.org/).
 
-**Status:** planning. The plugin is not built yet.
+**Status:** in development. The plugin loads in Picard and has its options page; analysis is not built yet.
 
 ## Example
 
@@ -45,6 +45,23 @@ The full format is in [docs/plan.md](docs/plan.md#comment-format).
 | [docs/ui-design.md](docs/ui-design.md) | Menus, review dialog, progress window, options page, and workflows |
 | [docs/research/billboard-data.md](docs/research/billboard-data.md) | Phase 0 research on Billboard data sources and coverage |
 | [docs/plan-v1.md](docs/plan-v1.md) | The original plan, kept for reference |
+
+## Development
+
+Tested with Picard 3.0.5.
+
+**Load the plugin from this folder** (edits take effect when Picard restarts):
+1. In Picard, open **Options > Plugins** and choose to install a plugin.
+2. On the **Local** tab, select this folder and check **Load in-place (ignore git)**.
+3. Enable DJ Advisory, then restart Picard after each code change.
+
+**Run the tests** (they don't need Picard):
+
+```
+python3 -m venv .venv
+.venv/bin/pip install pytest
+.venv/bin/python -m pytest tests
+```
 
 ## License
 

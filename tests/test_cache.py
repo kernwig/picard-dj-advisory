@@ -1,0 +1,86 @@
+import pytest
+
+from core.cache import Cache, Lyrics
+
+
+@pytest.fixture
+def cache(tmp_path):
+    c = Cache(str(tmp_path / "cache.db"))
+    yield c
+    c.close()
+
+
+def test_same_track_found_by_fallback_key(cache):
+    a = cache.track_id("The Bangles", "Walk Like an Egyptian", 203.4)
+    b = cache.track_id("Bangles", "Walk Like An Egyptian", 204.9)  # within 2 s
+    assert a == b
+
+
+def test_durations_straddling_a_rounding_boundary_match(cache):
+    a = cache.track_id("A", "Song", 180.4)
+    b = cache.track_id("A", "Song", 181.6)
+    assert a == b
+
+
+def test_different_duration_is_a_different_track(cache):
+    a = cache.track_id("A", "Song", 180)
+    b = cache.track_id("A", "Song", 240)  # e.g. an extended version
+    assert a != b
+
+
+def test_matching_keeps_fallback_entries(cache):
+    unmatched = cache.track_id("A", "Song", 180)
+    cache.set_lyrics(unmatched, "found", "words", "user")
+    cache.set_override(unmatched, "language", "-")
+    matched = cache.track_id("A", "Song", 181, recording_id="mbid-1")
+    assert matched == unmatched
+    assert cache.get_lyrics(matched) == Lyrics("found", "words", "user")
+    assert cache.get_overrides(matched) == {"language": "-"}
+    # Later lookups by recording ID alone find it.
+    assert cache.track_id("Other spelling", "Other title", None, recording_id="mbid-1") == matched
+
+
+def test_recording_ids_keep_different_recordings_apart(cache):
+    a = cache.track_id("A", "Song", 180, recording_id="mbid-1")
+    b = cache.track_id("A", "Song", 180, recording_id="mbid-2")
+    assert a != b
+
+
+def test_lyrics_themes_overrides_round_trip(cache):
+    t = cache.track_id("A", "Song", 180)
+    assert cache.get_lyrics(t) is None
+    cache.set_lyrics(t, "none", "", "lrclib")
+    assert cache.get_lyrics(t) == Lyrics("none", "", "lrclib")
+    cache.clear_lyrics(t)
+    assert cache.get_lyrics(t) is None
+
+    assert cache.get_themes(t) is None
+    cache.set_themes(t, {"alcohol": "passing"}, "model-x")
+    assert cache.get_themes(t) == {"alcohol": "passing"}
+
+    cache.set_override(t, "excluded_charts", [1, 2])
+    cache.set_override(t, "instrumental", True)
+    assert cache.get_overrides(t) == {"excluded_charts": [1, 2], "instrumental": True}
+    cache.clear_overrides(t)
+    assert cache.get_overrides(t) == {}
+
+
+def test_cache_persists(tmp_path):
+    path = str(tmp_path / "cache.db")
+    c = Cache(path)
+    t = c.track_id("A", "Song", 180)
+    c.set_lyrics(t, "found", "words", "lrclib")
+    c.close()
+    c = Cache(path)
+    assert c.get_lyrics(c.track_id("A", "Song", 180)).text == "words"
+    c.close()
+
+
+def test_timings(cache):
+    assert cache.average_timing(default=5.0) == 5.0
+    for s in (2.0, 4.0):
+        cache.record_timing(s)
+    assert cache.average_timing(default=5.0) == 3.0
+    for _ in range(10):
+        cache.record_timing(10.0, keep=3)
+    assert cache.average_timing(default=5.0) == 10.0

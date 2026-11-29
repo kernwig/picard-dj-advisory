@@ -1,0 +1,33 @@
+"""Plugin settings: names, defaults, and the API key lookup."""
+
+from __future__ import annotations
+
+import os
+
+API_KEY_ENV = "ANTHROPIC_API_KEY"
+
+ANTHROPIC_API_KEY = "anthropic_api_key"
+CLAUDE_MODEL = "claude_model"
+AUTO_ANALYZE = "auto_analyze"
+TITLE_INSTRUMENTAL = "title_instrumental"
+
+DEFAULTS = {
+    ANTHROPIC_API_KEY: "",
+    CLAUDE_MODEL: "",  # chosen in milestone 5, once the current model is confirmed
+    AUTO_ANALYZE: True,
+    TITLE_INSTRUMENTAL: True,
+}
+
+
+def register(api) -> None:
+    for name, default in DEFAULTS.items():
+        api.plugin_config.register_option(name, default)
+
+
+def env_api_key() -> str:
+    return os.environ.get(API_KEY_ENV, "").strip()
+
+
+def api_key(api) -> str:
+    """The Anthropic API key: the environment variable first, then the options page. Empty if none."""
+    return env_api_key() or str(api.plugin_config[ANTHROPIC_API_KEY] or "").strip()

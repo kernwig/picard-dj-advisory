@@ -1,5 +1,7 @@
 import pytest
-from conftest import DATA
+from pathlib import Path
+
+DATA = Path(__file__).resolve().parents[1] / "data"
 
 from core.comment import (
     LYRICS_FAILED,

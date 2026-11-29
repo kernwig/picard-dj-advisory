@@ -1,4 +1,6 @@
-from conftest import DATA
+from pathlib import Path
+
+DATA = Path(__file__).resolve().parents[1] / "data"
 
 from core.language import CLEAN, CURSING, PROFANITY, Detector, mask, masked_words, parse_word_list
 

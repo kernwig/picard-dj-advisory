@@ -1,0 +1,21 @@
+uuid = "47522031-84d9-403f-8678-54acb4c68401"
+name = "DJ Advisory"
+description = "Writes a short code and summary of chart history, cursing, profanity, and adult themes into each track's comment."
+long_description = """
+DJ Advisory checks each song's lyrics and Billboard chart history, then writes a
+4-character code and a short summary into the Comment tag, so a DJ can see at a
+glance whether a track was a hit and whether it has cursing, profanity, or adult
+themes.
+
+Requirements:
+- Network access for lyrics (LRCLIB) and chart data downloads.
+- Optional: an Anthropic API key for theme classification.
+"""
+api = ["3.0"]
+authors = ["Adam Fanello"]
+license = "GPL-3.0-or-later"
+license_url = "https://www.gnu.org/licenses/gpl-3.0.html"
+homepage = "https://github.com/kernwig/picard-dj-advisory"
+report_bugs_to = "https://github.com/kernwig/picard-dj-advisory/issues"
+categories = ["metadata"]
+min_python_version = "3.10"
