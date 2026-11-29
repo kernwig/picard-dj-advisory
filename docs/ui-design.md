@@ -310,7 +310,7 @@ flowchart TD
 ┌─ DJ Advisory ───────────────────────────────────────────────────────┐
 │  Claude                                                             │
 │    API key:  [•••••••••••••••••••••]   ✓ Using ANTHROPIC_API_KEY    │
-│    Model:    [claude-haiku-...        ]          [Test connection]  │
+│    Model:    [claude-haiku-5-5        ]          [Test connection]  │
 │                                                                     │
 │  Word lists                                                         │
 │    Cursing:    Default                      [Edit] [Restore default]│

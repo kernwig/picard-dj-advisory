@@ -51,7 +51,7 @@ class DJAdvisoryOptionsPage(OptionsPage):
         form.addRow("API key:", self.api_key)
         form.addRow("", self.api_key_note)
         self.model = QtWidgets.QLineEdit()
-        self.model.setPlaceholderText("Claude model ID")
+        self.model.setPlaceholderText(settings.DEFAULT_CLAUDE_MODEL)
         form.addRow("Model:", self.model)
         layout.addWidget(claude)
 
@@ -118,7 +118,7 @@ class DJAdvisoryOptionsPage(OptionsPage):
                 "Optional. Without a key, themes are skipped and everything else still runs. "
                 f"Setting the {settings.API_KEY_ENV} environment variable keeps the key out of Picard's settings file."
             )
-        self.model.setText(config[settings.CLAUDE_MODEL])
+        self.model.setText(settings.claude_model(self.api))
         self.auto_analyze.setChecked(bool(config[settings.AUTO_ANALYZE]))
         self.title_instrumental.setChecked(bool(config[settings.TITLE_INSTRUMENTAL]))
         self.data_folder.setText(str(paths.data_dir()))

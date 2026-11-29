@@ -11,9 +11,12 @@ CLAUDE_MODEL = "claude_model"
 AUTO_ANALYZE = "auto_analyze"
 TITLE_INSTRUMENTAL = "title_instrumental"
 
+# Claude Haiku 5.5: Anthropic's model for high-volume classification.
+DEFAULT_CLAUDE_MODEL = "claude-haiku-5-5"
+
 DEFAULTS = {
     ANTHROPIC_API_KEY: "",
-    CLAUDE_MODEL: "",  # chosen in milestone 5, once the current model is confirmed
+    CLAUDE_MODEL: DEFAULT_CLAUDE_MODEL,
     AUTO_ANALYZE: True,
     TITLE_INSTRUMENTAL: True,
 }
@@ -31,3 +34,8 @@ def env_api_key() -> str:
 def api_key(api) -> str:
     """The Anthropic API key: the environment variable first, then the options page. Empty if none."""
     return env_api_key() or str(api.plugin_config[ANTHROPIC_API_KEY] or "").strip()
+
+
+def claude_model(api) -> str:
+    """The Claude model ID from the options page, or the default when it is blank."""
+    return str(api.plugin_config[CLAUDE_MODEL] or "").strip() or DEFAULT_CLAUDE_MODEL

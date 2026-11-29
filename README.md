@@ -63,6 +63,28 @@ Most of these are Picard's defaults; check them once.
 | **Lookup > CD Lookup** | CD lookup device | Your CD drive | Used by **Tools > Lookup CD**. |
 | **Cover Art** | Embed images into tags | On (default) | DJ software can show the cover. Under **Cover Art > Processing**, **Resize images saved to tags** keeps files small. |
 
+### DJ Advisory settings
+
+The plugin's own settings are on the **Plugins > DJ Advisory** options page.
+
+| Section | Setting | Default | What it does |
+|---|---|---|---|
+| **Claude** | API key | Empty | Needed only for theme classification. See [Claude API key](#claude-api-key-optional) below. |
+| **Claude** | Model | `claude-haiku-5-5` | The Claude model that classifies themes. Claude Haiku 5.5 is Anthropic's fast, low-cost model for classification. Clearing the field goes back to the default. |
+| **Word lists** | Cursing, Profanity | Default | **Edit** opens the list in a text editor. The first edit makes your own copy in the data folder, and from then on plugin updates to the default list don't reach you. **Restore default** deletes your copy. |
+| **Billboard data** | (status) | Not imported yet | Shows which chart data is imported and when. Billboard matching is skipped until the data is imported. |
+| **Behavior** | Analyze automatically when a file is matched to a track | On | Analyzes tracks as soon as Picard matches them, such as after a CD lookup. |
+| **Behavior** | Treat "Instrumental" in a title as instrumental | On | A title such as "Song (Instrumental)" gets `-` for language and themes without a lyrics lookup. |
+| | Data folder | | Where the plugin keeps its cache, chart data, and your word lists. **Open folder** shows it. **Tools > DJ Advisory > Open Data Folder** does the same. |
+
+#### Claude API key (optional)
+
+Theme classification (alcohol, drugs, sex, violence, and so on) needs an Anthropic API key. Without one, everything else still works, and the code's last two characters show `?`. To get a personal key, follow [Get an API key](https://platform.claude.com/docs/en/get-api-key).
+
+Either enter the key in the **API key** field, or set the `ANTHROPIC_API_KEY` environment variable, which keeps the key out of Picard's settings file. When the variable is set, the field is greyed out and says the variable is in use.
+- **Windows:** **Settings > System > About > Advanced system settings > Environment Variables**, add a user variable, then restart Picard.
+- **macOS:** apps started from the Dock or Finder don't see variables set in a terminal profile. Run `launchctl setenv ANTHROPIC_API_KEY <key>` in Terminal (it lasts until the next restart), then start Picard.
+
 ### Advisory column
 
 Add a column that shows each track's 4-character code next to the title:
@@ -74,14 +96,6 @@ Add a column that shows each track's 4-character code next to the title:
 3. Save and close the dialog.
 
 The column shows the first four characters of any comment, so a track that hasn't been analyzed shows the start of its old comment.
-
-### Claude API key (optional)
-
-Theme classification (alcohol, drugs, sex, violence, and so on) needs an Anthropic API key. Without one, everything else still works, and the code's last two characters show `?`. To get a personal key, follow [Get an API key](https://platform.claude.com/docs/en/get-api-key).
-
-Either enter the key in Picard's settings under **Plugins > DJ Advisory**, or set the `ANTHROPIC_API_KEY` environment variable, which keeps the key out of Picard's settings file:
-- **Windows:** **Settings > System > About > Advanced system settings > Environment Variables**, add a user variable, then restart Picard.
-- **macOS:** apps started from the Dock or Finder don't see variables set in a terminal profile. Run `launchctl setenv ANTHROPIC_API_KEY <key>` in Terminal (it lasts until the next restart), then start Picard.
 
 ### Mixxx
 

@@ -264,7 +264,7 @@ When none of these apply and no lyrics are found, the track stays `?`. Coverage 
 - The prompt uses the mature theme definitions from the Comment Format section. In particular, violence is harm to others and self-harm is harm to oneself. A song can have both, such as a murder-suicide.
 - On HTTP 429 or 529 (overloaded), wait for the `retry-after` time (or back off, doubling up to a minute) and retry. Other errors are retried once, then the track is marked incomplete.
 - Picard's network timeout (30 seconds by default) applies to Claude calls too.
-- The model ID is a setting. The original plan chose Claude Haiku; confirm the current model ID, pricing, structured-output support, and supported parameters when implementing.
+- The model ID is a setting, prefilled with Claude Haiku 5.5 (`claude-haiku-5-5`); a blank setting falls back to it. Confirm pricing, structured-output support, and supported parameters when implementing.
 
 ### Comment (`core/comment.py`)
 
