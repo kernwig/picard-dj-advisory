@@ -77,7 +77,7 @@ The column shows the first four characters of any comment, so a track that hasn'
 
 ### Claude API key (optional)
 
-Theme classification (alcohol, drugs, sex, violence, and so on) needs an Anthropic API key. Without one, everything else still works, and the code's last two characters show `?`.
+Theme classification (alcohol, drugs, sex, violence, and so on) needs an Anthropic API key. Without one, everything else still works, and the code's last two characters show `?`. To get a personal key, follow [Get an API key](https://platform.claude.com/docs/en/get-api-key).
 
 Either enter the key in Picard's settings under **Plugins > DJ Advisory**, or set the `ANTHROPIC_API_KEY` environment variable, which keeps the key out of Picard's settings file:
 - **Windows:** **Settings > System > About > Advanced system settings > Environment Variables**, add a user variable, then restart Picard.
