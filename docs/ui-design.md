@@ -219,7 +219,7 @@ Chart names in the dialog are shown in full ("R&B/Hip-Hop"). The comment uses th
 - **Instrumental** checkbox: checked when any automatic source detected it, with a note naming the source. Changing it is an override.
 
 ### Findings (right)
-- **Billboard:** weekly matches with year, chart, peak, and weeks on chart, then year-end matches with year, chart, and rank. Unchecking a match excludes it from the comment. Unchecking a weekly match also removes it from the first code character. Exclusions are remembered. Below the list, a grey note says "Genre chart data ends in 2018" for tracks whose first Hot 100 week, or release year, is 2019 or later.
+- **Billboard:** weekly matches with year, chart, peak, and weeks on chart, then year-end matches with year, chart, and rank. Unchecking a match excludes it from the comment. Unchecking a weekly match also removes it from the first code character. Exclusions are remembered. When a remix has no chart history of its own, a grey note says "Chart history of the original song; this remix didn't chart." Below the list, a grey note says "Genre chart data ends in 2018" for tracks whose first Hot 100 week, or release year, is 2019 or later.
 - **Language:** a dropdown with `Auto: <result>`, `Clean`, `Cursing`, and `Profanity`. The words found are listed below it, unmasked. The override is for cases like a word-list match used in a harmless sense. Setting `Clean` removes the masked words from the comment.
 - **Drugs** and **Alcohol:** dropdowns with `Auto: <result>`, `none`, `passing`, and `pervasive`. Claude's short evidence appears under each one in grey text.
 - **Mature themes:** checkboxes, pre-set from Claude, with the evidence as a tooltip.

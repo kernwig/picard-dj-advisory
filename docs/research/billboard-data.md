@@ -133,10 +133,11 @@ Results from `core/chartdb.py` on the full database (milestone 2), shown as the 
 | Garth Brooks - Friends in Low Places | `1990#1Country` |
 | Selena - Amor Prohibido | `1994#1Latin` |
 | Taylor Swift - Love Story (Taylor's Version) | `2021#11Hot` (the re-recording's own history) |
-| Lil Nas X feat. Billy Ray Cyrus - Old Town Road (Remix) | none |
+| Lil Nas X feat. Billy Ray Cyrus - Old Town Road (Remix) | `2019#1Hot 2019YE#1Hot` (the original's history; the remix didn't chart separately) |
+| Los Del Rio - Macarena (Bayside Boys Mix) | `1996#1Hot 1996#5Pop 1996YE#1Hot 1997YE#82Hot` (this mix charted under its own title) |
 
-- **Classic songs on newer charts:** the Rock chart started in 2009, so older rock songs appear there only when they came back, such as "Hotel California" (`2016#6Rock`, after Glenn Frey's death). The year shows it was a later return. This is real Billboard data.
-- **A remix that was the hit:** Billboard lists "Old Town Road" under its plain title, even though the remix with Billy Ray Cyrus drove its success. A file titled "(Remix)" doesn't match, because remix markers are kept by design. Such cases can be fixed by hand in the comment.
+- **Classic songs on newer charts:** the Rock chart started in 2009, so older rock songs appear there only when they came back, such as "Hotel California" (`2016#6Rock`, after Glenn Frey's death). The year shows it was a later return. This is real Billboard data, and wanted.
+- **Remixes:** Billboard lists "Old Town Road" under its plain title, even though the remix with Billy Ray Cyrus drove its success. So a remix is matched as itself first, and if it has no history of its own, the original song's history is used.
 - **Fuzzy matching:** among same-artist titles, 101 pairs are close enough to match at the 0.90 threshold. Most are spelling variants of one song ("Reelin' in the Years" and "Reeling in the Years"), which is the intended use. A few are different songs whose titles differ only by a number ("Beat Box 2" and "Beat Box 3"), so titles that both contain numbers must have the same numbers to match.
 
 ## Risks

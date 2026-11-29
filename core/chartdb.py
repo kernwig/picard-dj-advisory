@@ -17,7 +17,7 @@ from html.parser import HTMLParser
 from typing import Iterable, Iterator
 
 from .comment import CHART_ORDER, WeeklyPeak, YearEndRank
-from .normalize import artist_keys, normalize_title
+from .normalize import artist_keys, normalize_title, original_title
 
 SCHEMA_VERSION = "1"
 
@@ -284,6 +284,9 @@ class YearEndMatch:
 class ChartMatches:
     weekly: list[WeeklyMatch]
     year_end: list[YearEndMatch]
+    # True when the track is a remix with no chart history of its own, and
+    # these are the original song's entries.
+    from_original: bool = False
 
 
 def _numbers(text: str) -> tuple[str, ...]:
@@ -327,12 +330,22 @@ def _find_refs(conn: sqlite3.Connection, title_key: str, artists: list[str]) -> 
 
 
 def match(conn: sqlite3.Connection, artist: str, title: str) -> ChartMatches:
-    """Chart entries for a track: the best weekly entry per chart, and every year-end rank."""
+    """Chart entries for a track: the best weekly entry per chart, and every year-end rank.
+
+    A remix is matched as itself first. If the remix has no chart history,
+    the original song's history is used.
+    """
     title_key = normalize_title(title)
     artists = artist_keys(artist)
     if not title_key or not artists:
         return ChartMatches([], [])
     refs = _find_refs(conn, title_key, artists)
+    from_original = False
+    if not refs:
+        original = original_title(title)
+        if original and original != title_key:
+            refs = _find_refs(conn, original, artists)
+            from_original = bool(refs)
     weekly_ids = [ref for kind, ref in refs if kind == "w"]
     year_end_ids = [ref for kind, ref in refs if kind == "y"]
 
@@ -365,4 +378,4 @@ def match(conn: sqlite3.Connection, artist: str, title: str) -> ChartMatches:
 
     weekly = sorted(best.values(), key=lambda m: (m.peak, chart_rank(m.chart)))
     ye = sorted(year_end.values(), key=lambda m: (m.year, chart_rank(m.chart)))
-    return ChartMatches(weekly, ye)
+    return ChartMatches(weekly, ye, from_original)

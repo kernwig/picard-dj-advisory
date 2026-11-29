@@ -56,7 +56,7 @@ Discogs and Beatport are not needed.
 - **Run time.** Picard's web service spaces out requests to the same host, by default at least 1 second apart. Each track's analysis probably takes longer than that anyway. Actual speed is unknown until it runs; the user will report timings, and the time estimates will be tuned from them.
 - **Claude rate limits.** Anthropic limits requests per minute by account tier. Long runs will get "too many requests" (HTTP 429) responses. The plugin waits for the time the response asks for, then retries, instead of failing the track.
 - **API key storage.** `plugin_config` is stored in Picard's config file in the user profile, in plain text. The plugin reads the `ANTHROPIC_API_KEY` environment variable first and only falls back to the options page. The key is never written to the log.
-- **New API.** The v3 plugin API shipped in October 2026, so expect small changes between Picard releases. Pin the tested Picard version in the README.
+- **New API.** The v3 plugin API shipped in October 2026, so expect small changes between Picard releases. The plugin is built and tested against **Picard 3.0.5**; the README states the tested version.
 
 ## Platform and Target
 
@@ -239,7 +239,8 @@ When none of these apply and no lyrics are found, the track stays `?`. Coverage 
 - **Import Billboard Data** (Tools menu or options page) downloads the chosen datasets and builds a local SQLite database in the data folder. That keeps large data files out of the plugin repo.
 - Per chart, store the weekly peak position, the date the peak was first reached, total weeks on chart, and every year-end rank with its year.
 - **Matching**, kept fast so it doesn't freeze Picard:
-  1. Normalize artist and title: lowercase; strip `(feat. ...)`, remaster and radio-edit suffixes, and punctuation. Keep markers of a different version, such as `(Live)`, `(Acoustic)`, `(Instrumental)`, `(Remix)`, or `(Taylor's Version)`, so those versions don't inherit the original's chart history. A re-recording with an unchanged title can't be told apart and will still match.
+  1. Normalize artist and title: lowercase; strip `(feat. ...)`, remaster and radio-edit suffixes, and punctuation. Keep markers of a different version, such as `(Live)`, `(Acoustic)`, `(Instrumental)`, `(Remix)`, or `(Taylor's Version)`, so those versions are matched as themselves first. A re-recording with an unchanged title can't be told apart and will still match.
+     - **Remixes fall back to the original.** A remix (a title marked "Remix", "Mix", "Dub", or "Extended") is matched as itself first, so a remix that charted on its own, such as "Macarena (Bayside Boys Mix)", keeps its own history. If the remix has no chart history, the original song's history is used. Live, acoustic, instrumental, and re-recorded versions don't fall back.
   2. Split artist credits on `&`, `and`, `,`, `feat.`, `featuring`, `x`, and `with`, so "A & B" matches "A featuring B".
   3. Look up exact normalized matches in an indexed table.
   4. Only if none is found, fuzzy-match with `difflib` among entries that share the first artist's normalized name, with a conservative threshold.
@@ -345,10 +346,10 @@ picard-dj-advisory/             # the plugin; a git repo, since Picard 3 install
      - Type a test comment in Picard and save.
      - Compare one file's tags before and after a Picard save (e.g. with a mutagen script) to see exactly what changes.
      - Add the Advisory custom column and check that it shows the comment on both matched tracks and unmatched files. Check that Picard's list filter can search the comment.
-     - Install a minimal local plugin (one menu action) to learn the install and update loop.
+     - Install the milestone 3 plugin skeleton once it exists, to learn the install and update loop. No separate test plugin is needed.
    - **Mixxx Mac:** copy over the saved test files. Confirm Mixxx shows the comment after **Import Metadata from File Tags**, search finds it regardless of case, and Mixxx doesn't write it back.
    - **End user's Windows PC (can wait until a test build exists):** install Picard 3, rip one CD as MP3 with Windows Media Player Legacy, then Lookup CD, review, and Save. Then repeat the plugin install loop on Windows.
-2. **Pure logic: done.** `core/` has comment building and parsing, word detection, normalization, and the chart database (parsers, builder, matching), with 107 tests. The examples in this plan's Comment Format section are reproduced exactly by a test. Matching was checked against the full chart data; results are in `research/billboard-data.md`.
+2. **Pure logic: done.** `core/` has comment building and parsing, word detection, normalization, and the chart database (parsers, builder, matching), with tests. The examples in this plan's Comment Format section are reproduced exactly by a test. Matching was checked against the full chart data; results are in `research/billboard-data.md`.
 3. **Plugin skeleton:** MANIFEST, options page, cache, job queue. Find out whether Picard's background-task helper is usable from a plugin.
 4. **Comment pipeline in Picard:** lyrics (embedded and LRCLIB), the **Analyze** action, and the review dialog.
 5. **Themes:** Claude call, with evidence and overrides in the review dialog.
@@ -375,7 +376,7 @@ picard-dj-advisory/             # the plugin; a git repo, since Picard 3 install
 - **No API key:** themes are skipped and positions 3-4 show `?`. Billboard, lyrics, language, and instrumental detection still run.
 - **Backups:** not a plugin feature. The user backs up the library before the backfill.
 - **Re-reading tags in Mixxx:** **Import Metadata from File Tags** on the updated tracks. Other players are out of scope.
-- **Versions of hit songs:** live, acoustic, instrumental, remix, and re-recorded versions don't inherit the original's chart history.
+- **Versions of hit songs:** live, acoustic, instrumental, and re-recorded versions don't inherit the original's chart history. Remixes use their own history if they charted, otherwise the original's.
 - **Junk comments:** dropped when the whole existing comment matches a known junk pattern.
 - **ID3v1:** kept, written alongside ID3v2.4 (Picard's default).
 - **Failed steps:** marked with `Unchecked` in the details. Expected gaps (no lyrics, no API key, no Billboard data) are not.

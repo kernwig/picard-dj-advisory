@@ -1,6 +1,6 @@
 import pytest
 
-from core.normalize import artist_keys, fold, normalize_title
+from core.normalize import artist_keys, fold, normalize_title, original_title
 
 
 @pytest.mark.parametrize(
@@ -62,3 +62,23 @@ def test_artist_keys(credit, expected):
 def test_fold_apostrophes_and_punctuation():
     assert fold("Rock 'n' Roll!") == "rock n roll"
     assert fold("  A.B.C.  ") == "a b c"
+
+
+@pytest.mark.parametrize(
+    "title, expected",
+    [
+        ("Old Town Road (Remix)", "old town road"),
+        ("Titanium (David Guetta Remix)", "titanium"),
+        ("Song [Club Mix]", "song"),
+        ("Song - Extended Mix", "song"),
+        ("Song (Dub)", "song"),
+        ("Song (Remixed)", "song"),
+        ("Song (RMX)", "song"),
+        # Not remixes
+        ("Mixed Emotions", None),
+        ("Song (Live)", None),
+        ("Song", None),
+    ],
+)
+def test_original_title(title, expected):
+    assert original_title(title) == expected

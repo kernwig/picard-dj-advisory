@@ -129,6 +129,29 @@ def test_different_version_does_not_match(db):
     assert match(db, "Bangles", "Walk Like an Egyptian (Live)").weekly == []
 
 
+def test_uncharted_remix_gets_original_history(db):
+    m = match(db, "The Bangles", "Walk Like an Egyptian (Extended Dance Mix)")
+    assert m.from_original
+    assert [w.as_peak() for w in m.weekly] == [WeeklyPeak("Hot", 1, 1987)]
+
+
+def test_charted_remix_uses_its_own_history():
+    conn = sqlite3.connect(":memory:")
+    create_schema(conn)
+    add_weekly_chart(
+        conn,
+        "Hot",
+        [
+            ChartRow("1996-08-03", 1, "Macarena (Bayside Boys Mix)", "Los Del Rio"),
+            ChartRow("1995-09-02", 80, "Macarena", "Los Del Rio"),
+        ],
+    )
+    create_indexes(conn)
+    m = match(conn, "Los Del Rio", "Macarena (Bayside Boys Mix)")
+    assert not m.from_original
+    assert [w.as_peak() for w in m.weekly] == [WeeklyPeak("Hot", 1, 1996)]
+
+
 def test_no_match(db):
     m = match(db, "Nobody", "Nothing")
     assert m.weekly == [] and m.year_end == []

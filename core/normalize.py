@@ -38,6 +38,11 @@ _FEATURING = re.compile(r"\b(?:feat\.?|ft\.?|featuring)(?=\s)", re.I)
 _MAIN_SPLIT = re.compile(r"\s(?:featuring|with)\s.*$")
 _PRIMARY_SPLIT = re.compile(r"\s(?:and|x)\s|,\s|\s\+\s")
 
+# Remix markers: "(Remix)", "(Calvin Harris Remix)", "[Club Mix]", " - Extended Mix".
+_REMIX_WORD = r"\b(?:re-?mix(?:ed)?|rmx|mix|dub|extended)\b"
+_BRACKET_REMIX = re.compile(r"[(\[][^)\]]*" + _REMIX_WORD + r"[^)\]]*[)\]]", re.I)
+_DASH_REMIX = re.compile(r"\s+-\s+[^-]*" + _REMIX_WORD + r".*$", re.I)
+
 
 def fold(text: str) -> str:
     """Lowercase, strip accents, and turn every run of non-alphanumerics into one space."""
@@ -57,6 +62,18 @@ def normalize_title(title: str) -> str:
     t = _DASH_SAME.sub(" ", t)
     t = _TRAILING_FEAT.sub(" ", t)
     return fold(t)
+
+
+def original_title(title: str) -> str | None:
+    """The matching key for the original song of a remix, or None if the title has no remix marker.
+
+    Used only when the remix itself has no chart history, so a remix of a hit
+    still gets the hit's history.
+    """
+    stripped = _DASH_REMIX.sub(" ", _BRACKET_REMIX.sub(" ", title))
+    if stripped == title:
+        return None
+    return normalize_title(stripped) or None
 
 
 def _strip_the(key: str) -> str:
