@@ -66,6 +66,9 @@ class _Request(QtCore.QObject):
         self.attempt += 1
         token = self.attempt
         self.deadline.start(DEADLINE_MS)
+        self.api.logger.debug(
+            "DJ Advisory: Claude POST attempt %d for %s", self.attempt, self.note
+        )
         self.api.web_service.post_url(
             url=f"https://{core.HOST}{core.PATH}",
             data=self.data,
@@ -99,6 +102,7 @@ class _Request(QtCore.QObject):
             QtCore.QTimer.singleShot(int(wait * 1000), self._resend)
             return
         message = core.error_message(status, document)
+        self.api.logger.debug("DJ Advisory: Claude HTTP %d for %s: %s", status, self.note, message)
         if status in (400, 401, 403, 404):  # the request itself is wrong; retrying won't help
             self._fail(message)
             return

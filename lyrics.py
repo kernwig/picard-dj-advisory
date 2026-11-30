@@ -58,8 +58,10 @@ class _Lookup(QtCore.QObject):
         self.timer.start(DEADLINE_MS)
         params = lrclib.get_params(self.info.artist, self.info.title, self.info.album, self.info.duration)
         if params:
+            self.api.logger.debug("DJ Advisory: LRCLIB /api/get %s - %s", self.info.artist, self.info.title)
             self._request(lrclib.GET_PATH, params, self._on_get)
         else:
+            self.api.logger.debug("DJ Advisory: LRCLIB /api/search %s - %s (no duration)", self.info.artist, self.info.title)
             self._search()
 
     def _request(self, path: str, params: dict[str, str], handler) -> None:
@@ -83,12 +85,15 @@ class _Lookup(QtCore.QObject):
         if error is None and isinstance(document, dict):
             result = lrclib.outcome(document)
             if result != lrclib.NOT_FOUND:
+                self.api.logger.debug("DJ Advisory: LRCLIB /api/get -> %s", result.status)
                 self._finish(result, "")
                 return
+            self.api.logger.debug("DJ Advisory: LRCLIB /api/get returned 404, trying search")
             self._search()
             return
         code = _status_code(reply)
-        if code in (400, 404):  # not found, or a value LRCLIB won't accept
+        if code in (400, 404):
+            self.api.logger.debug("DJ Advisory: LRCLIB /api/get -> %d, trying search", code)
             self._search()
             return
         self._finish(None, self._describe(reply, code))
@@ -98,10 +103,14 @@ class _Lookup(QtCore.QObject):
             return
         if error is None and isinstance(document, list):
             record = lrclib.best_search_result(document, self.info.artist, self.info.title, self.info.duration)
-            self._finish(lrclib.outcome(record) if record else lrclib.NOT_FOUND, "")
+            result = lrclib.outcome(record) if record else lrclib.NOT_FOUND
+            self.api.logger.debug("DJ Advisory: LRCLIB /api/search -> %d results, picked %s",
+                                  len(document), result.status)
+            self._finish(result, "")
             return
         code = _status_code(reply)
         if code in (400, 404):
+            self.api.logger.debug("DJ Advisory: LRCLIB /api/search -> %d (no match)", code)
             self._finish(lrclib.NOT_FOUND, "")
             return
         self._finish(None, self._describe(reply, code))

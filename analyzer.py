@@ -31,6 +31,7 @@ from .core import chartdb
 from .core import themes as themes_core
 from .core.analysis import (
     Evaluation,
+    OV_INSTRUMENTAL,
     TrackInfo,
     current_comment,
     evaluate,
@@ -136,6 +137,7 @@ class Analyzer(QtCore.QObject):
         self._failures: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()
         self._theme_failures: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()
         self._rejected_key = ""  # an API key Claude refused this session
+        self._told_no_charts = False
         self._busy = False
         self._detector: Detector | None = None
         self._junk = None
@@ -187,6 +189,11 @@ class Analyzer(QtCore.QObject):
             if self._charts is not None:
                 self._charts.close()
                 self._charts = None
+            if not self._told_no_charts:
+                self._told_no_charts = True
+                self.api.logger.info(
+                    "DJ Advisory: no Billboard data at %s, so the first code character is '?'", path
+                )
             return None
         mtime = path.stat().st_mtime
         if self._charts is None or mtime != self._charts_mtime:
@@ -195,8 +202,10 @@ class Analyzer(QtCore.QObject):
             try:
                 self._charts = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
                 self._charts_mtime = mtime
+                self._told_no_charts = False
+                self.api.logger.debug("DJ Advisory: opened chart database %s", path)
             except sqlite3.Error as e:
-                self.api.logger.error("Can't open the chart database %s: %s", path, e)
+                self.api.logger.error("DJ Advisory: can't open the chart database %s: %s", path, e)
                 self._charts = None
         return self._charts
 
@@ -211,10 +220,22 @@ class Analyzer(QtCore.QObject):
         if conn is None:
             return None
         try:
-            return chartdb.match(conn, info.artist, info.title)
+            m = chartdb.match(conn, info.artist, info.title)
         except sqlite3.Error as e:
-            self.api.logger.error("Chart matching failed for %s - %s: %s", info.artist, info.title, e)
+            self.api.logger.error("DJ Advisory: chart matching failed for %s - %s: %s", info.artist, info.title, e)
             return None
+        self.api.logger.debug(
+            "DJ Advisory: charts for %s - %s: %s%s",
+            info.artist,
+            info.title,
+            ", ".join(
+                [f"{w.chart} #{w.peak} ({w.peak_date[:4]})" for w in m.weekly]
+                + [f"{y.chart} year-end #{y.rank} ({y.year})" for y in m.year_end]
+            )
+            or "no match",
+            " [original song's history]" if m.from_original else "",
+        )
+        return m
 
     def failure(self, file) -> str:
         return self._failures.get(file, "")
@@ -300,31 +321,44 @@ class Analyzer(QtCore.QObject):
             return
         info = track_info(file)
         tid = self.track_id(file, info)
+        self.api.logger.debug("DJ Advisory: analyzing %s - %s (tid=%d)", info.artist, info.title, tid)
         cache = self.cache
         if id(file) in self._refetch:
             self._refetch.discard(id(file))
             cached = cache.get_lyrics(tid)
             if cached is not None and cached.source != SOURCE_USER:
                 cache.clear_lyrics(tid)
+                self.api.logger.debug("DJ Advisory: cleared cached lyrics for re-analyze")
             cache.clear_themes(tid)
 
         overrides = cache.get_overrides(tid)
         use_title = bool(self.api.plugin_config[settings.TITLE_INSTRUMENTAL])
         if cache.get_lyrics(tid) is None and not known_instrumental(info, overrides, use_title):
             if info.embedded_lyrics.strip():
+                self.api.logger.debug("DJ Advisory: using embedded lyrics")
                 cache.set_lyrics(tid, LYRICS_FOUND, info.embedded_lyrics.strip(), SOURCE_FILE)
             elif not info.artist.strip() or not info.title.strip():
+                self.api.logger.debug("DJ Advisory: no artist or title, skipping lyrics lookup")
                 cache.set_lyrics(tid, LYRICS_NONE, "", SOURCE_LRCLIB)
             else:
+                self.api.logger.debug("DJ Advisory: fetching lyrics from LRCLIB")
                 lyrics_lookup.fetch(
                     self.api, info, lambda outcome, error: self._on_lyrics(file, tid, outcome, error, started), self
                 )
                 return
+        else:
+            reason = "instrumental (manual)" if overrides.get(OV_INSTRUMENTAL) else \
+                     "instrumental (title/zxx)" if known_instrumental(info, overrides, use_title) else \
+                     "lyrics cached"
+            self.api.logger.debug("DJ Advisory: skipping lyrics lookup (%s)", reason)
         self._complete(file, started, looked_up=False)
 
     def _on_lyrics(self, file, tid: int, outcome, error: str, started: float) -> None:
         try:
             if outcome is not None:
+                self.api.logger.debug(
+                    "DJ Advisory: lyrics %s (source=lrclib)", outcome.status
+                )
                 self.cache.set_lyrics(tid, outcome.status, outcome.text, SOURCE_LRCLIB)
                 self._failures.pop(file, None)
             else:
@@ -344,20 +378,34 @@ class Analyzer(QtCore.QObject):
             self._failures.pop(file, None)
         job = self._themes_job(file)
         if job is None:
+            self.api.logger.debug(
+                "DJ Advisory: skipping Claude (key=%s, themes_cached=%s)",
+                bool(settings.api_key(self.api)),
+                self.cache.get_themes(self.track_id(file)) is not None,
+            )
             self._finish_track(file, started, looked_up)
             return
         key, info, text, tid = job
         model = settings.claude_model(self.api)
+        self.api.logger.debug("DJ Advisory: calling Claude (%s) for %s - %s", model, info.artist, info.title)
 
         def on_themes(result, error):
             try:
                 if result is not None:
+                    self.api.logger.debug(
+                        "DJ Advisory: Claude themes for %s - %s: drugs=%s alcohol=%s themes=%s",
+                        info.artist,
+                        info.title,
+                        result.get("drugs"),
+                        result.get("alcohol"),
+                        [k for k in ("sexual", "violence", "self_harm", "crime", "gambling") if result.get(k)],
+                    )
                     self.cache.set_themes(tid, result, model)
                     self._theme_failures.pop(file, None)
                 else:
                     self._theme_failures[file] = error
                     if error.startswith(themes_core.KEY_REJECTED):
-                        self._rejected_key = key  # don't send every track with a bad key
+                        self._rejected_key = key
                     self.api.logger.warning("DJ Advisory: theme check failed for %r: %s", file, error)
                 self._finish_track(file, started, True)
             except Exception:
@@ -391,6 +439,14 @@ class Analyzer(QtCore.QObject):
             result = self.evaluate(file)
             if result.dropped_junk:
                 self.api.logger.info("DJ Advisory: dropped junk comment on %r: %s", file, result.dropped_junk)
+            self.api.logger.debug(
+                "DJ Advisory: done %s - %s: code=%s status=%s elapsed=%.1fs",
+                result.findings.weekly and track_info(file).artist or "",
+                track_info(file).title,
+                result.code,
+                result.status,
+                time.monotonic() - started,
+            )
             apply_comment(file, result.comment)
             if looked_up:
                 self.cache.record_timing(time.monotonic() - started)

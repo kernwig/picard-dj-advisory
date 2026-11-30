@@ -228,9 +228,11 @@ class ReviewDialog(QtWidgets.QDialog):
         self.drugs_combo = self._combo(levels, an.OV_DRUGS)
         self.drugs_mark = _grey(SET_BY_YOU)
         self.drugs_evidence = _grey("")
+        self.drugs_evidence.setTextFormat(QtCore.Qt.TextFormat.PlainText)
         self.alcohol_combo = self._combo(levels, an.OV_ALCOHOL)
         self.alcohol_mark = _grey(SET_BY_YOU)
         self.alcohol_evidence = _grey("")
+        self.alcohol_evidence.setTextFormat(QtCore.Qt.TextFormat.PlainText)
         form.addWidget(QtWidgets.QLabel("Language"), 0, 0)
         form.addWidget(self.language_combo, 0, 1)
         form.addWidget(self.language_mark, 0, 2)
@@ -435,7 +437,7 @@ class ReviewDialog(QtWidgets.QDialog):
         self.alcohol_mark.setVisible(an.OV_ALCOHOL in overrides)
         for label, name in ((self.drugs_evidence, "drugs"), (self.alcohol_evidence, "alcohol")):
             text = ev.evidence.get(name, "")
-            label.setText(f"“{text}”" if text else "")
+            label.setText(text)
             label.setVisible(bool(text))
         present = ev.findings.themes or set()
         for key, box in self.theme_boxes.items():
@@ -443,7 +445,7 @@ class ReviewDialog(QtWidgets.QDialog):
                 box.setChecked(key in present)
             claude_key = "sexual" if key == "sex" else key
             evidence = ev.evidence.get(claude_key, "")
-            box.setToolTip(f"Claude: “{evidence}”" if evidence else "")
+            box.setToolTip(f"Claude: {evidence}" if evidence else "")
         self.themes_mark.setVisible(an.OV_THEMES in overrides)
         note = ""
         if ev.findings.lyrics == LYRICS_FOUND and ev.auto_drugs is None:
