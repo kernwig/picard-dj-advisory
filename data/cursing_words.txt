@@ -3,23 +3,23 @@
 # List every inflection and compound you want matched.
 # A word that is also on the profanity list counts as profanity.
 
-hell
-hells
-damn
-damned
-damnit
-dammit
-goddamn
-goddamned
-goddam
-crap
-crappy
-piss
-pissed
-pissing
 ass
 asses
 badass
-jackass
 bastard
 bastards
+crap
+crappy
+dammit
+damn
+damned
+damnit
+goddam
+goddamn
+goddamned
+hell
+hells
+jackass
+piss
+pissed
+pissing
