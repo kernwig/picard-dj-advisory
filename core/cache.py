@@ -167,6 +167,10 @@ class Cache:
         )
         self.conn.commit()
 
+    def clear_override(self, track_id: int, name: str) -> None:
+        self.conn.execute("DELETE FROM overrides WHERE track_id = ? AND name = ?", (track_id, name))
+        self.conn.commit()
+
     def clear_overrides(self, track_id: int) -> None:
         self.conn.execute("DELETE FROM overrides WHERE track_id = ?", (track_id,))
         self.conn.commit()

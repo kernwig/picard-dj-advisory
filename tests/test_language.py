@@ -69,3 +69,12 @@ def test_masked_words_profanity_first_and_merged_letters():
     assert masked_words(["fuck", "shit", "slut"], ["hell", "damn"]) == ["F**", "S**", "H**", "D**"]
     # "dick" (profanity) and "damn" (cursing) share D: listed once, under profanity.
     assert masked_words(["dick"], ["hell", "damn"]) == ["D**", "H**"]
+
+
+def test_spans_for_highlighting():
+    from core.language import CURSING, PROFANITY, Detector
+
+    d = Detector(cursing=["hell"], profanity=["fuck"])
+    text = "Hell no, fuck that"
+    assert d.spans(text) == [(0, 4, CURSING), (9, 13, PROFANITY)]
+    assert Detector([], []).spans(text) == []

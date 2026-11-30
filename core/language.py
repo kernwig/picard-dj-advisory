@@ -67,6 +67,15 @@ class Detector:
                 target.append(word)
         return result
 
+    def spans(self, lyrics: str) -> list[tuple[int, int, str]]:
+        """Where each word was found, for highlighting: (start, end, PROFANITY or CURSING)."""
+        if not self._re or not lyrics:
+            return []
+        return [
+            (m.start(), m.end(), PROFANITY if m.group(0).lower() in self._profanity else CURSING)
+            for m in self._re.finditer(lyrics)
+        ]
+
 
 def mask(word: str) -> str:
     """First letter, uppercased, then two asterisks: 'hell' -> 'H**'."""

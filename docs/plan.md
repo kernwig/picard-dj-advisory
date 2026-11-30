@@ -310,10 +310,13 @@ picard-dj-advisory/             # the plugin; a git repo, since Picard 3 install
 ├── settings.py                 # option names, defaults, API key lookup
 ├── paths.py                    # data folder and file locations
 ├── options_page.py
+├── analyzer.py                 # runs Analyze in Picard: the queue driver, applying the comment
 ├── lyrics.py                   # LRCLIB lookups through Picard's web service
 ├── billboard.py                # downloads chart data through Picard, then calls core/
 ├── themes.py                   # Claude calls through Picard's web service
 ├── core/                       # no Picard or Qt imports; runs and tests outside Picard
+│   ├── analysis.py             # findings, overrides, and status for one track
+│   ├── lrclib.py               # LRCLIB request parameters and search-result choice
 │   ├── normalize.py            # artist and title normalization shared by matching
 │   ├── comment.py              # build and parse the comment
 │   ├── language.py             # word detection and masking
@@ -346,7 +349,7 @@ picard-dj-advisory/             # the plugin; a git repo, since Picard 3 install
    - **End user's Windows PC (can wait until a test build exists):** install Picard 3, rip one CD as MP3 with Windows Media Player Legacy, then Lookup CD, review, and Save. Then repeat the plugin install loop on Windows.
 2. **Pure logic: done.** `core/` has comment building and parsing, word detection, normalization, and the chart database (parsers, builder, matching), with tests. The examples in this plan's Comment Format section are reproduced exactly by a test. Matching was checked against the full chart data; results are in `research/billboard-data.md`.
 3. **Plugin skeleton: done.** `MANIFEST.toml`, `__init__.py`, `settings.py`, `paths.py`, `options_page.py`, and in `core/` the cache, job queue, and word-list copies, with tests. Loading through Picard 3.0.5's own plugin loader and building the options page were checked offscreen. Its menu shows only **Tools > DJ Advisory > Open Data Folder** so far. Background work uses Qt's `QThreadPool` (see Constraints).
-4. **Comment pipeline in Picard:** lyrics (embedded and LRCLIB), the **Analyze** action, and the review dialog.
+4. **Comment pipeline in Picard: done.** `lyrics.py` (LRCLIB `/api/get`, then `/api/search`, with its own deadline because Picard drops timed-out requests without calling back), `analyzer.py` (the Qt driver for the job queue; sets the comment on the file and its track), `core/analysis.py` (findings, overrides, status), `core/lrclib.py` (request parameters and choosing a search result), the four context-menu actions, and `ui/review_dialog.py`. Checked offscreen through Picard 3.0.5's plugin loader against the real LRCLIB API and the real chart data. Billboard matching already runs during Analyze when `charts.db` exists. Not yet: the progress window and run confirmation (milestone 8), and re-classifying themes after lyrics are edited (milestone 5).
 5. **Themes:** Claude call, with evidence and overrides in the review dialog.
 6. **Billboard in Picard:** the import action and matching during Analyze.
 7. **Auto-analyze on match.**

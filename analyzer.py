@@ -1,0 +1,349 @@
+"""Runs Analyze inside Picard: the Qt driver for core/jobs.py.
+
+Everything here runs on Picard's main thread. The only slow part, the LRCLIB
+lookup, is asynchronous through Picard's web service; chart matching and word
+detection take a few milliseconds per track.
+
+Per track:
+1. Read the tags Picard has in memory.
+2. Use cached lyrics, else lyrics embedded in the file, else ask LRCLIB.
+   Tracks already known to be instrumental skip the lookup.
+3. Match the chart database, detect words, apply overrides, build the comment.
+4. Set the comment on the file (and its track) in Picard's memory.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+import time
+import weakref
+from pathlib import Path
+from typing import Iterable
+
+from PyQt6 import QtCore
+
+from picard.plugin3.api import File, Track
+
+from . import lyrics as lyrics_lookup
+from . import paths, settings
+from .core import chartdb
+from .core.analysis import (
+    Evaluation,
+    TrackInfo,
+    current_comment,
+    evaluate,
+    known_instrumental,
+    other_language_comment_tags,
+)
+from .core.cache import Cache
+from .core.comment import LYRICS_FOUND, LYRICS_NONE, compile_junk_patterns, existing_note, is_generated
+from .core.jobs import JobQueue
+from .core.language import Detector
+from .core.wordlists import WordLists
+
+SOURCE_USER = "user"
+SOURCE_FILE = "file"
+SOURCE_LRCLIB = "lrclib"
+
+
+def files_of(objs: Iterable) -> list:
+    """The files behind the selected files, tracks, albums, and clusters, in order, without repeats."""
+    files: list = []
+    seen: set[int] = set()
+    for obj in objs or ():
+        iterfiles = getattr(obj, "iterfiles", None)
+        if iterfiles is None:
+            continue
+        for f in iterfiles():
+            if isinstance(f, File) and id(f) not in seen:
+                seen.add(id(f))
+                files.append(f)
+    return files
+
+
+def _year(text: str) -> int | None:
+    text = (text or "").strip()
+    return int(text[:4]) if len(text) >= 4 and text[:4].isdigit() else None
+
+
+def comment_tags(md) -> dict[str, str]:
+    return {name: md[name] for name in md if name == "comment" or name.startswith("comment:")}
+
+
+def track_info(file) -> TrackInfo:
+    md = file.metadata
+    names = list(md)
+    embedded = ""
+    for name in names:
+        if (name == "lyrics" or name.startswith("lyrics:")) and md[name].strip():
+            embedded = md[name]
+            break
+    comments = comment_tags(md)
+    length = md.length or 0
+    return TrackInfo(
+        artist=md["artist"],
+        title=md["title"],
+        album=md["album"],
+        duration=length / 1000 if length else None,
+        recording_id=md["musicbrainz_recordingid"],
+        language=md["language"],
+        embedded_lyrics=embedded,
+        comment=current_comment(comments),
+        year=_year(md["originaldate"]) or _year(md["date"]),
+    )
+
+
+def apply_comment(file, text: str) -> bool:
+    """Set the comment in Picard's memory on the file and its track. True if it changed.
+
+    Other empty-description comments in other languages are removed, so only
+    the English one is saved. Comments with a description are left alone.
+    """
+    targets = [file]
+    parent = file.parent_item
+    if isinstance(parent, Track):
+        targets.append(parent)
+    changed = False
+    for obj in targets:
+        md = obj.metadata
+        for name in other_language_comment_tags(list(md)):
+            del md[name]
+            changed = True
+        if md["comment"] != text:
+            md["comment"] = text
+            changed = True
+    if changed:
+        file.update()
+        if len(targets) > 1:
+            targets[1].update()
+    return changed
+
+
+class Analyzer(QtCore.QObject):
+    """One per plugin. Queues files and analyzes them one at a time."""
+
+    # Emitted with the file after its comment was rebuilt.
+    file_analyzed = QtCore.pyqtSignal(object)
+
+    def __init__(self, api, parent=None):
+        super().__init__(parent)
+        self.api = api
+        self.queue = JobQueue()
+        self._cache: Cache | None = None
+        self._refetch: set[int] = set()  # id() of files to look up again
+        self._failures: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()
+        self._busy = False
+        self._detector: Detector | None = None
+        self._junk = None
+        self._charts: sqlite3.Connection | None = None
+        self._charts_mtime: float | None = None
+        self._pump_timer = QtCore.QTimer(self)
+        self._pump_timer.setSingleShot(True)
+        self._pump_timer.timeout.connect(self._pump)
+
+    # --- Resources -----------------------------------------------------------
+
+    @property
+    def cache(self) -> Cache:
+        if self._cache is None:
+            self._cache = Cache(str(paths.cache_path()))
+        return self._cache
+
+    def close(self) -> None:
+        if self._cache is not None:
+            self._cache.close()
+            self._cache = None
+        if self._charts is not None:
+            self._charts.close()
+            self._charts = None
+
+    def reload_settings(self) -> None:
+        """Re-read the word lists and junk patterns, so edits apply to the next run."""
+        lists = WordLists(paths.default_data_dir(self.api), paths.data_dir())
+        self._detector = Detector(lists.load("cursing"), lists.load("profanity"))
+        junk_file = paths.default_data_dir(self.api) / "junk_comments.txt"
+        self._junk = compile_junk_patterns(junk_file.read_text(encoding="utf-8").splitlines())
+
+    @property
+    def detector(self) -> Detector:
+        if self._detector is None:
+            self.reload_settings()
+        return self._detector
+
+    @property
+    def junk(self):
+        if self._junk is None:
+            self.reload_settings()
+        return self._junk
+
+    def charts(self) -> sqlite3.Connection | None:
+        """The chart database, reopened if it was rebuilt. None if not imported."""
+        path: Path = paths.chart_db_path()
+        if not path.is_file():
+            if self._charts is not None:
+                self._charts.close()
+                self._charts = None
+            return None
+        mtime = path.stat().st_mtime
+        if self._charts is None or mtime != self._charts_mtime:
+            if self._charts is not None:
+                self._charts.close()
+            try:
+                self._charts = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+                self._charts_mtime = mtime
+            except sqlite3.Error as e:
+                self.api.logger.error("Can't open the chart database %s: %s", path, e)
+                self._charts = None
+        return self._charts
+
+    # --- Per-track context, shared with the review dialog --------------------
+
+    def track_id(self, file, info: TrackInfo | None = None) -> int:
+        info = info or track_info(file)
+        return self.cache.track_id(info.artist, info.title, info.duration, info.recording_id or None)
+
+    def chart_matches(self, info: TrackInfo):
+        conn = self.charts()
+        if conn is None:
+            return None
+        try:
+            return chartdb.match(conn, info.artist, info.title)
+        except sqlite3.Error as e:
+            self.api.logger.error("Chart matching failed for %s - %s: %s", info.artist, info.title, e)
+            return None
+
+    def failure(self, file) -> str:
+        return self._failures.get(file, "")
+
+    def dropped_junk(self, file, ev: Evaluation) -> str:
+        """The junk comment this analysis dropped: from the current comment, or, once the
+        comment was replaced, from the comment last read from the file."""
+        if ev.dropped_junk:
+            return ev.dropped_junk
+        if not is_generated(track_info(file).comment):
+            return ""
+        orig = getattr(file, "orig_metadata", None)
+        if orig is None:
+            return ""
+        return existing_note(current_comment(comment_tags(orig)), self.junk)[1]
+
+    def evaluate(self, file, note: str | None = None, info: TrackInfo | None = None) -> Evaluation:
+        info = info or track_info(file)
+        tid = self.track_id(file, info)
+        return evaluate(
+            info,
+            lyrics=self.cache.get_lyrics(tid),
+            overrides=self.cache.get_overrides(tid),
+            charts=self.chart_matches(info),
+            detector=self.detector,
+            use_title_rule=bool(self.api.plugin_config[settings.TITLE_INSTRUMENTAL]),
+            themes=self.cache.get_themes(tid),
+            lookup_error=self.failure(file),
+            junk=self.junk,
+            note=note,
+        )
+
+    # --- Submitting ----------------------------------------------------------
+
+    def submit(self, files: Iterable, refetch: bool = False, automatic: bool = False) -> int:
+        """Queue files for analysis. Returns how many were added."""
+        files = [f for f in files if f.state != File.State.REMOVED]
+        if not files:
+            return 0
+        if not self.queue.runs:
+            self.reload_settings()  # pick up word-list edits made since the last run
+        if refetch:
+            self._refetch.update(id(f) for f in files)
+        run = self.queue.submit(files, automatic=automatic)
+        self._schedule()
+        return len(run.items) if run else 0
+
+    def hold(self, files: Iterable) -> None:
+        self.queue.hold(files)
+
+    def release(self, files: Iterable) -> None:
+        self.queue.release(files)
+        self._schedule()
+
+    def _schedule(self, delay_ms: int = 0) -> None:
+        if not self._pump_timer.isActive():
+            self._pump_timer.start(delay_ms)
+
+    # --- Working -------------------------------------------------------------
+
+    def _pump(self) -> None:
+        if self._busy:
+            return
+        for run in self.queue.ready_runs():
+            self.queue.start(run)
+        file = self.queue.next_item()
+        if file is None:
+            if any(not r.started for r in self.queue.runs):
+                self._schedule(500)  # an automatic run is still collecting matches
+            return
+        self._busy = True
+        started = time.monotonic()
+        try:
+            self._process(file, started)
+        except Exception:
+            self.api.logger.exception("DJ Advisory: analysis failed for %r", file)
+            self._done(file)
+
+    def _process(self, file, started: float) -> None:
+        if file.state == File.State.REMOVED:
+            self._done(file)
+            return
+        info = track_info(file)
+        tid = self.track_id(file, info)
+        cache = self.cache
+        if id(file) in self._refetch:
+            self._refetch.discard(id(file))
+            cached = cache.get_lyrics(tid)
+            if cached is not None and cached.source != SOURCE_USER:
+                cache.clear_lyrics(tid)
+            cache.clear_themes(tid)
+
+        overrides = cache.get_overrides(tid)
+        use_title = bool(self.api.plugin_config[settings.TITLE_INSTRUMENTAL])
+        if cache.get_lyrics(tid) is None and not known_instrumental(info, overrides, use_title):
+            if info.embedded_lyrics.strip():
+                cache.set_lyrics(tid, LYRICS_FOUND, info.embedded_lyrics.strip(), SOURCE_FILE)
+            elif not info.artist.strip() or not info.title.strip():
+                cache.set_lyrics(tid, LYRICS_NONE, "", SOURCE_LRCLIB)
+            else:
+                lyrics_lookup.fetch(
+                    self.api, info, lambda outcome, error: self._on_lyrics(file, tid, outcome, error, started), self
+                )
+                return
+        self._complete(file, started, looked_up=False)
+
+    def _on_lyrics(self, file, tid: int, outcome, error: str, started: float) -> None:
+        try:
+            if outcome is not None:
+                self.cache.set_lyrics(tid, outcome.status, outcome.text, SOURCE_LRCLIB)
+                self._failures.pop(file, None)
+            else:
+                self._failures[file] = error
+                self.api.logger.warning("DJ Advisory: lyrics lookup failed for %r: %s", file, error)
+            self._complete(file, started, looked_up=True)
+        except Exception:
+            self.api.logger.exception("DJ Advisory: analysis failed for %r", file)
+            self._done(file)
+
+    def _complete(self, file, started: float, looked_up: bool) -> None:
+        if file.state != File.State.REMOVED:
+            if not looked_up:
+                self._failures.pop(file, None)
+            result = self.evaluate(file)
+            if result.dropped_junk:
+                self.api.logger.info("DJ Advisory: dropped junk comment on %r: %s", file, result.dropped_junk)
+            apply_comment(file, result.comment)
+            if looked_up:
+                self.cache.record_timing(time.monotonic() - started)
+            self.file_analyzed.emit(file)
+        self._done(file)
+
+    def _done(self, file) -> None:
+        self._busy = False
+        self.queue.finish(file)
+        self._schedule()

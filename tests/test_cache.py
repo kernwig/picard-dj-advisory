@@ -84,3 +84,14 @@ def test_timings(cache):
     for _ in range(10):
         cache.record_timing(10.0, keep=3)
     assert cache.average_timing(default=5.0) == 10.0
+
+
+def test_clear_one_override(tmp_path):
+    from core.cache import Cache
+
+    cache = Cache(str(tmp_path / "c.db"))
+    t = cache.track_id("A", "T", 200)
+    cache.set_override(t, "language", "-")
+    cache.set_override(t, "drugs", "none")
+    cache.clear_override(t, "language")
+    assert cache.get_overrides(t) == {"drugs": "none"}

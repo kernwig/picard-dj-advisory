@@ -2,7 +2,7 @@
 
 A plugin for [MusicBrainz Picard 3](https://picard.musicbrainz.org/) that checks each song's lyrics and Billboard chart history, then writes a short code and summary into the Comment tag. A DJ can see at a glance whether a track was a hit and whether it has cursing, profanity, or adult themes. It works with any player that shows ID3 comments; it is tested with [Mixxx](https://mixxx.org/).
 
-**Status:** in development. The plugin loads in Picard and has its options page; analysis is not built yet.
+**Status:** in development. Analyze, Re-analyze, Review..., and Mark as Instrumental work, with lyrics from the file or LRCLIB and cursing and profanity detection. Theme classification with Claude, the Billboard data import, automatic analysis on match, and the progress window are not built yet.
 
 ## Example
 
@@ -97,10 +97,26 @@ Add a column that shows each track's 4-character code next to the title:
 
 The column shows the first four characters of any comment, so a track that hasn't been analyzed shows the start of its old comment.
 
+## Using DJ Advisory
+
+Right-click files, tracks, albums, or clusters and open the **DJ Advisory** submenu:
+
+| Action | What it does |
+|---|---|
+| **Analyze** | Looks up lyrics where they aren't cached yet, then rebuilds the comment. Running it again is quick and picks up word-list edits. |
+| **Re-analyze** | Also looks up the lyrics again, for example after correcting the artist or title. Lyrics you entered by hand are kept. |
+| **Review...** | Opens the review dialog: the lyrics with flagged words highlighted, chart matches, and the findings. Any finding can be changed, and lyrics can be pasted with **Edit**. **OK** updates the comments; **Cancel** leaves them as they were. |
+| **Mark as Instrumental** | Marks the track as instrumental, so its code shows `-` for language and themes. Uncheck **Instrumental** in the review dialog to undo it. |
+
+The comment changes only in Picard's memory. Picard's metadata view shows the old and new comment, and nothing is written to the file until you **Save**.
+
+Lyrics lookups go to LRCLIB about one per second, so an album takes a minute or less. A lyrics lookup that LRCLIB can't answer appears in Picard's log (**Help > View Error/Debug Log**) as a network error for `lrclib.net` with code 404. That is normal and means the song isn't in LRCLIB.
+
 ### Mixxx
 
 - After saving tracks that are already in the Mixxx library, select them in Mixxx and use **Import Metadata from File Tags**. A library rescan only adds new files.
 - If Mixxx is set to write its library metadata to file tags, it can overwrite new comments with the copy in its library. Re-import from file tags before editing those tracks in Mixxx.
+- Mixxx search ignores case, so `comment:d` finds both passing and pervasive drug mentions. Search a whole code, such as `comment:-Cd-`, or a detail word, such as `DRUGS`, to narrow it down.
 
 ## Documentation
 
@@ -128,4 +144,4 @@ python3 -m venv .venv
 
 ## License
 
-GPL-3.0. See [LICENSE](LICENSE).
+GPL-3.0-or-later. See [LICENSE](LICENSE).
