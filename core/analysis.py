@@ -137,6 +137,7 @@ class Evaluation:
     auto_drugs: str | None = None
     auto_alcohol: str | None = None
     auto_themes: set[str] | None = None
+    evidence: dict[str, str] = field(default_factory=dict)  # Claude's evidence, by category
     weekly: list[WeeklyMatch] = field(default_factory=list)
     year_end: list[YearEndMatch] = field(default_factory=list)
     excluded: set[str] = field(default_factory=set)
@@ -166,6 +167,7 @@ def evaluate(
     use_title_rule: bool = True,
     themes: Mapping[str, Any] | None = None,
     lookup_error: str = "",
+    themes_error: str = "",
     junk: Iterable[re.Pattern[str]] = (),
     note: str | None = None,
 ) -> Evaluation:
@@ -175,6 +177,7 @@ def evaluate(
     charts: chart matches, or None when no chart data is imported.
     themes: the cached Claude result, or None.
     lookup_error: why the lyrics lookup failed in this session, if it did.
+    themes_error: why the Claude classification failed in this session, if it did.
     note: the existing comment to keep; None takes it from info.comment.
     """
     if note is None:
@@ -230,8 +233,14 @@ def evaluate(
     # Substances and mature themes: from Claude when classified, then overrides.
     auto_drugs = auto_alcohol = None
     auto_themes = None
+    evidence: dict[str, str] = {}
     if f.lyrics == LYRICS_FOUND:
         auto_drugs, auto_alcohol, auto_themes = _themes_from_classifier(themes)
+        if themes and isinstance(themes.get("evidence"), dict):
+            evidence = {str(k): str(v) for k, v in themes["evidence"].items() if v}
+        if themes is None and themes_error:
+            f.failed = True
+            problem = f"theme check failed ({themes_error})"
     f.drugs, f.alcohol = auto_drugs, auto_alcohol
     f.themes = set(auto_themes) if auto_themes is not None else None
     if overrides.get(OV_DRUGS) in SUBSTANCE_LEVELS:
@@ -265,6 +274,7 @@ def evaluate(
         auto_drugs=auto_drugs,
         auto_alcohol=auto_alcohol,
         auto_themes=auto_themes,
+        evidence=evidence,
         weekly=list(weekly),
         year_end=list(year_end),
         excluded=excluded,

@@ -2,7 +2,7 @@
 
 A plugin for [MusicBrainz Picard 3](https://picard.musicbrainz.org/) that checks each song's lyrics and Billboard chart history, then writes a short code and summary into the Comment tag. A DJ can see at a glance whether a track was a hit and whether it has cursing, profanity, or adult themes. It works with any player that shows ID3 comments; it is tested with [Mixxx](https://mixxx.org/).
 
-**Status:** in development. Analyze, Re-analyze, Review..., and Mark as Instrumental work, with lyrics from the file or LRCLIB and cursing and profanity detection. Theme classification with Claude, the Billboard data import, automatic analysis on match, and the progress window are not built yet.
+**Status:** in development. Analyze, Re-analyze, Review..., and Mark as Instrumental work, with lyrics from the file or LRCLIB, cursing and profanity detection, and theme classification with Claude. The Billboard data import, automatic analysis on match, and the progress window are not built yet.
 
 ## Example
 
@@ -70,7 +70,7 @@ The plugin's own settings are on the **Plugins > DJ Advisory** options page.
 | Section | Setting | Default | What it does |
 |---|---|---|---|
 | **Claude** | API key | Empty | Needed only for theme classification. See [Claude API key](#claude-api-key-optional) below. |
-| **Claude** | Model | `claude-haiku-5-5` | The Claude model that classifies themes. Claude Haiku 5.5 is Anthropic's fast, low-cost model for classification. Clearing the field goes back to the default. |
+| **Claude** | Model | `claude-haiku-5-5` | The Claude model that classifies themes. Claude Haiku 5.5 is Anthropic's fast, low-cost model for classification. Clearing the field goes back to the default. **Test connection** sends one tiny request and shows whether the key and model work. |
 | **Word lists** | Cursing, Profanity | Default | **Edit** opens the list in a text editor. The first edit makes your own copy in the data folder, and from then on plugin updates to the default list don't reach you. **Restore default** deletes your copy. |
 | **Billboard data** | (status) | Not imported yet | Shows which chart data is imported and when. Billboard matching is skipped until the data is imported. |
 | **Behavior** | Analyze automatically when a file is matched to a track | On | Analyzes tracks as soon as Picard matches them, such as after a CD lookup. |
@@ -84,6 +84,8 @@ Theme classification (alcohol, drugs, sex, violence, and so on) needs an Anthrop
 Either enter the key in the **API key** field, or set the `ANTHROPIC_API_KEY` environment variable, which keeps the key out of Picard's settings file. When the variable is set, the field is greyed out and says the variable is in use.
 - **Windows:** **Settings > System > About > Advanced system settings > Environment Variables**, add a user variable, then restart Picard.
 - **macOS:** apps started from the Dock or Finder don't see variables set in a terminal profile. Run `launchctl setenv ANTHROPIC_API_KEY <key>` in Terminal (it lasts until the next restart), then start Picard.
+
+Each song is one Claude request of about 1,500 tokens. At Claude Haiku 5.5's price ($0.10 per million input tokens and $0.50 per million output tokens), that is a few hundredths of a cent per song, or a few dollars for a 13,000-track library. Results are cached, so a song is classified once unless you Re-analyze it or edit its lyrics.
 
 ### Advisory column
 

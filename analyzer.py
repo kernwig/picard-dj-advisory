@@ -26,7 +26,9 @@ from picard.plugin3.api import File, Track
 
 from . import lyrics as lyrics_lookup
 from . import paths, settings
+from . import themes as themes_lookup
 from .core import chartdb
+from .core import themes as themes_core
 from .core.analysis import (
     Evaluation,
     TrackInfo,
@@ -132,6 +134,8 @@ class Analyzer(QtCore.QObject):
         self._cache: Cache | None = None
         self._refetch: set[int] = set()  # id() of files to look up again
         self._failures: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()
+        self._theme_failures: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()
+        self._rejected_key = ""  # an API key Claude refused this session
         self._busy = False
         self._detector: Detector | None = None
         self._junk = None
@@ -239,6 +243,7 @@ class Analyzer(QtCore.QObject):
             use_title_rule=bool(self.api.plugin_config[settings.TITLE_INSTRUMENTAL]),
             themes=self.cache.get_themes(tid),
             lookup_error=self.failure(file),
+            themes_error=self._theme_failures.get(file, ""),
             junk=self.junk,
             note=note,
         )
@@ -331,9 +336,58 @@ class Analyzer(QtCore.QObject):
             self._done(file)
 
     def _complete(self, file, started: float, looked_up: bool) -> None:
+        """After the lyrics step: classify themes if needed, then build the comment."""
+        if file.state == File.State.REMOVED:
+            self._done(file)
+            return
+        if not looked_up:
+            self._failures.pop(file, None)
+        job = self._themes_job(file)
+        if job is None:
+            self._finish_track(file, started, looked_up)
+            return
+        key, info, text, tid = job
+        model = settings.claude_model(self.api)
+
+        def on_themes(result, error):
+            try:
+                if result is not None:
+                    self.cache.set_themes(tid, result, model)
+                    self._theme_failures.pop(file, None)
+                else:
+                    self._theme_failures[file] = error
+                    if error.startswith(themes_core.KEY_REJECTED):
+                        self._rejected_key = key  # don't send every track with a bad key
+                    self.api.logger.warning("DJ Advisory: theme check failed for %r: %s", file, error)
+                self._finish_track(file, started, True)
+            except Exception:
+                self.api.logger.exception("DJ Advisory: analysis failed for %r", file)
+                self._done(file)
+
+        themes_lookup.classify(self.api, key, model, info.artist, info.title, text, on_themes, self)
+
+    def _themes_job(self, file):
+        """(api key, info, lyrics, track id) when the track needs a Claude call, else None."""
+        key = settings.api_key(self.api)
+        info = track_info(file)
+        tid = self.track_id(file, info)
+        if self.cache.get_themes(tid) is not None:
+            self._theme_failures.pop(file, None)
+            return None
+        if not key:
+            return None
+        lyrics = self.cache.get_lyrics(tid)
+        if lyrics is None or lyrics.status != LYRICS_FOUND or not lyrics.text.strip():
+            return None
+        if self.evaluate(file, info=info).instrumental:
+            return None
+        if key == self._rejected_key:
+            self._theme_failures[file] = themes_core.KEY_REJECTED
+            return None
+        return key, info, lyrics.text, tid
+
+    def _finish_track(self, file, started: float, looked_up: bool) -> None:
         if file.state != File.State.REMOVED:
-            if not looked_up:
-                self._failures.pop(file, None)
             result = self.evaluate(file)
             if result.dropped_junk:
                 self.api.logger.info("DJ Advisory: dropped junk comment on %r: %s", file, result.dropped_junk)

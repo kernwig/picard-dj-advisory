@@ -227,8 +227,10 @@ class ReviewDialog(QtWidgets.QDialog):
         levels = [("none", NONE), ("passing", PASSING), ("pervasive", PERVASIVE)]
         self.drugs_combo = self._combo(levels, an.OV_DRUGS)
         self.drugs_mark = _grey(SET_BY_YOU)
+        self.drugs_evidence = _grey("")
         self.alcohol_combo = self._combo(levels, an.OV_ALCOHOL)
         self.alcohol_mark = _grey(SET_BY_YOU)
+        self.alcohol_evidence = _grey("")
         form.addWidget(QtWidgets.QLabel("Language"), 0, 0)
         form.addWidget(self.language_combo, 0, 1)
         form.addWidget(self.language_mark, 0, 2)
@@ -236,9 +238,11 @@ class ReviewDialog(QtWidgets.QDialog):
         form.addWidget(QtWidgets.QLabel("Drugs"), 2, 0)
         form.addWidget(self.drugs_combo, 2, 1)
         form.addWidget(self.drugs_mark, 2, 2)
-        form.addWidget(QtWidgets.QLabel("Alcohol"), 3, 0)
-        form.addWidget(self.alcohol_combo, 3, 1)
-        form.addWidget(self.alcohol_mark, 3, 2)
+        form.addWidget(self.drugs_evidence, 3, 1, 1, 2)
+        form.addWidget(QtWidgets.QLabel("Alcohol"), 4, 0)
+        form.addWidget(self.alcohol_combo, 4, 1)
+        form.addWidget(self.alcohol_mark, 4, 2)
+        form.addWidget(self.alcohol_evidence, 5, 1, 1, 2)
         form.setColumnStretch(2, 1)
         right_layout.addLayout(form)
         right_layout.addSpacing(10)
@@ -429,19 +433,28 @@ class ReviewDialog(QtWidgets.QDialog):
         self._set_combo(self.alcohol_combo, ev.auto_alcohol or "not checked", overrides.get(an.OV_ALCOHOL))
         self.drugs_mark.setVisible(an.OV_DRUGS in overrides)
         self.alcohol_mark.setVisible(an.OV_ALCOHOL in overrides)
+        for label, name in ((self.drugs_evidence, "drugs"), (self.alcohol_evidence, "alcohol")):
+            text = ev.evidence.get(name, "")
+            label.setText(f"“{text}”" if text else "")
+            label.setVisible(bool(text))
         present = ev.findings.themes or set()
         for key, box in self.theme_boxes.items():
             with QtCore.QSignalBlocker(box):
                 box.setChecked(key in present)
+            claude_key = "sexual" if key == "sex" else key
+            evidence = ev.evidence.get(claude_key, "")
+            box.setToolTip(f"Claude: “{evidence}”" if evidence else "")
         self.themes_mark.setVisible(an.OV_THEMES in overrides)
         note = ""
         if ev.findings.lyrics == LYRICS_FOUND and ev.auto_drugs is None:
-            if settings.api_key(self.api):
-                note = "Themes were not checked. Theme checking with Claude is not built yet."
-            else:
+            if not settings.api_key(self.api):
                 note = "Themes were not checked (no API key)."
+            elif ev.status != an.INCOMPLETE:
+                note = "Themes were not checked yet. Re-analyze to check them."
         elif ev.findings.lyrics == LYRICS_NONE:
             note = "Themes can't be checked without lyrics."
+        if any(ev.evidence.get(k) for k in ("sexual", "violence", "self_harm", "crime", "gambling")):
+            note = "Hover over a theme to see Claude's evidence."
         self.themes_note.setText(note)
         self.themes_note.setVisible(bool(note))
 
@@ -498,7 +511,11 @@ class ReviewDialog(QtWidgets.QDialog):
         self.lyrics_view.setFocus()
 
     def _commit_edit(self) -> None:
-        """Save edited lyrics to the cache. Lyrics entered by hand are never replaced by Re-analyze."""
+        """Save edited lyrics to the cache. Lyrics entered by hand are never replaced by Re-analyze.
+
+        Changed lyrics need new themes: the old Claude result is dropped and, with an
+        API key, the track is classified again (one Claude call, no lyrics lookup).
+        """
         if not self.editing:
             return
         self.editing = False
@@ -506,6 +523,12 @@ class ReviewDialog(QtWidgets.QDialog):
         if text != self._raw_lyrics.strip():
             status = LYRICS_FOUND if text else LYRICS_NONE
             self.analyzer.cache.set_lyrics(self.tid, status, text, SOURCE_USER)
+            self.analyzer.cache.clear_themes(self.tid)
+            if text and settings.api_key(self.api):
+                file = self.file
+                self.pending.add(id(file))
+                self.analyzer.release([file])
+                self.analyzer.submit([file])
 
     # --- Analysis from the dialog --------------------------------------------
 

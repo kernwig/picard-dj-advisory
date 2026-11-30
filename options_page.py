@@ -52,7 +52,16 @@ class DJAdvisoryOptionsPage(OptionsPage):
         form.addRow("", self.api_key_note)
         self.model = QtWidgets.QLineEdit()
         self.model.setPlaceholderText(settings.DEFAULT_CLAUDE_MODEL)
-        form.addRow("Model:", self.model)
+        self.test_button = QtWidgets.QPushButton("Test connection")
+        self.test_button.clicked.connect(self._test_connection)
+        model_row = QtWidgets.QHBoxLayout()
+        model_row.addWidget(self.model, 1)
+        model_row.addWidget(self.test_button)
+        form.addRow("Model:", model_row)
+        self.test_result = QtWidgets.QLabel()
+        self.test_result.setWordWrap(True)
+        self.test_result.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        form.addRow("", self.test_result)
         layout.addWidget(claude)
 
         # Word lists
@@ -118,6 +127,7 @@ class DJAdvisoryOptionsPage(OptionsPage):
                 "Optional. Without a key, themes are skipped and everything else still runs. "
                 f"Setting the {settings.API_KEY_ENV} environment variable keeps the key out of Picard's settings file."
             )
+        self.test_result.setText("" if self._entered_key() else "Themes are off: no API key.")
         self.model.setText(settings.claude_model(self.api))
         self.auto_analyze.setChecked(bool(config[settings.AUTO_ANALYZE]))
         self.title_instrumental.setChecked(bool(config[settings.TITLE_INSTRUMENTAL]))
@@ -132,6 +142,31 @@ class DJAdvisoryOptionsPage(OptionsPage):
         config[settings.CLAUDE_MODEL] = self.model.text().strip()
         config[settings.AUTO_ANALYZE] = self.auto_analyze.isChecked()
         config[settings.TITLE_INSTRUMENTAL] = self.title_instrumental.isChecked()
+
+    # --- Claude connection test ------------------------------------------------
+
+    def _entered_key(self) -> str:
+        return settings.env_api_key() or self.api_key.text().strip()
+
+    def _test_connection(self) -> None:
+        from . import themes
+
+        key = self._entered_key()
+        if not key:
+            self.test_result.setText("Enter an API key first.")
+            return
+        model = self.model.text().strip() or settings.DEFAULT_CLAUDE_MODEL
+        self.test_button.setEnabled(False)
+        self.test_result.setText("Testing...")
+
+        def done(ok: bool, message: str) -> None:
+            try:
+                self.test_button.setEnabled(True)
+                self.test_result.setText(("✓ " if ok else "✗ ") + message)
+            except RuntimeError:
+                pass  # the options dialog was closed before the reply came
+
+        themes.test_connection(self.api, key, model, done)
 
     # --- Word lists ----------------------------------------------------------
 
