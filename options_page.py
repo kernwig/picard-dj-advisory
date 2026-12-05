@@ -85,8 +85,14 @@ class DJAdvisoryOptionsPage(OptionsPage):
         # Billboard data
         charts = QtWidgets.QGroupBox("Billboard data")
         charts_layout = QtWidgets.QVBoxLayout(charts)
+        status_row = QtWidgets.QHBoxLayout()
         self.chart_status = QtWidgets.QLabel()
-        charts_layout.addWidget(self.chart_status)
+        self.chart_status.setWordWrap(True)
+        status_row.addWidget(self.chart_status, 1)
+        self.import_button = QtWidgets.QPushButton("Import / Update")
+        self.import_button.clicked.connect(self._import_billboard)
+        status_row.addWidget(self.import_button)
+        charts_layout.addLayout(status_row)
         layout.addWidget(charts)
 
         # Behavior
@@ -167,6 +173,25 @@ class DJAdvisoryOptionsPage(OptionsPage):
                 pass  # the options dialog was closed before the reply came
 
         themes.test_connection(self.api, key, model, done)
+
+    def _import_billboard(self) -> None:
+        from . import analyzer as get_analyzer
+        from .billboard import start_import
+
+        self.import_button.setEnabled(False)
+        window = start_import(
+            self.api,
+            self.api.tagger.window,
+            lambda: get_analyzer(self.api).close_charts(),
+        )
+        window.import_finished.connect(self._billboard_import_finished)
+
+    def _billboard_import_finished(self, _ok: bool, _message: str) -> None:
+        try:
+            self.chart_status.setText(chart_data_status())
+            self.import_button.setEnabled(True)
+        except RuntimeError:
+            pass  # the options dialog was closed before the import finished
 
     # --- Word lists ----------------------------------------------------------
 

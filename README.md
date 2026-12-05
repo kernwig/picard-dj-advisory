@@ -2,7 +2,7 @@
 
 A plugin for [MusicBrainz Picard 3](https://picard.musicbrainz.org/) that checks each song's lyrics and Billboard chart history, then writes a short code and summary into the Comment tag. A DJ can see at a glance whether a track was a hit and whether it has cursing, profanity, or adult themes. It works with any player that shows ID3 comments; it is tested with [Mixxx](https://mixxx.org/).
 
-**Status:** in development. Analyze, Re-analyze, Review..., and Mark as Instrumental work, with lyrics from the file or LRCLIB, cursing and profanity detection, and theme classification with Claude. The Billboard data import, automatic analysis on match, and the progress window are not built yet.
+**Status:** in development. Analyze, Re-analyze, Review..., and Mark as Instrumental work, with lyrics from the file or LRCLIB, cursing and profanity detection, and theme classification with Claude. Billboard data can be imported from the Tools menu or options page; automatic analysis on match and the backfill progress window are not built yet.
 
 ## Example
 
@@ -72,7 +72,7 @@ The plugin's own settings are on the **Plugins > DJ Advisory** options page.
 | **Claude** | API key | Empty | Needed only for theme classification. See [Claude API key](#claude-api-key-optional) below. |
 | **Claude** | Model | `claude-haiku-5-5` | The Claude model that classifies themes. Claude Haiku 5.5 is Anthropic's fast, low-cost model for classification. Clearing the field goes back to the default. **Test connection** sends one tiny request and shows whether the key and model work. |
 | **Word lists** | Cursing, Profanity | Default | **Edit** opens the list in a text editor. The first edit makes your own copy in the data folder, and from then on plugin updates to the default list don't reach you. **Restore default** deletes your copy. |
-| **Billboard data** | (status) | Not imported yet | Shows which chart data is imported and when. Billboard matching is skipped until the data is imported. |
+| **Billboard data** | Import / Update | Button | Downloads Billboard chart data and shows its coverage and import date. Billboard matching is skipped until the first import. |
 | **Behavior** | Analyze automatically when a file is matched to a track | On | Analyzes tracks as soon as Picard matches them, such as after a CD lookup. |
 | **Behavior** | Treat "Instrumental" in a title as instrumental | On | A title such as "Song (Instrumental)" gets `-` for language and themes without a lyrics lookup. |
 | | Data folder | | Where the plugin keeps its cache, chart data, and your word lists. **Open folder** shows it. **Tools > DJ Advisory > Open Data Folder** does the same. |

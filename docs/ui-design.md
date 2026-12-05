@@ -213,7 +213,7 @@ Chart names in the dialog are shown in full ("R&B/Hip-Hop"). The comment uses th
 - For a track that hasn't been analyzed, the dialog shows `Not analyzed` and an **Analyze** button in place of the findings.
 
 ### Lyrics (left)
-- Read-only by default, with cursing and profanity words highlighted in two colors.
+- Read-only by default, with profanity, cursing, substance quotes, and mature-theme quotes highlighted in distinct category colors. Quote matching ignores case and punctuation; unmatched quotes remain visible under the substance controls.
 - **Source** shows `File`, `LRCLIB`, `Entered by you`, `None found`, or `Instrumental`.
 - **Edit** makes the text editable, for pasting lyrics when LRCLIB has none or fixing wrong ones. When the user leaves edit mode, the lyrics are saved to the cache, language detection re-runs at once, and the themes are re-classified with one Claude call. Lyrics entered by hand are never replaced by **Re-analyze**.
 - **Instrumental** checkbox: checked when any automatic source detected it, with a note naming the source. Changing it is an override.
@@ -221,8 +221,8 @@ Chart names in the dialog are shown in full ("R&B/Hip-Hop"). The comment uses th
 ### Findings (right)
 - **Billboard:** weekly matches with year, chart, peak, and weeks on chart, then year-end matches with year, chart, and rank. Unchecking a match excludes it from the comment. Unchecking a weekly match also removes it from the first code character. Exclusions are remembered. When a remix has no chart history of its own, a grey note says "Chart history of the original song; this remix didn't chart." Below the list, a grey note says "Genre chart data ends in 2018" for tracks whose first Hot 100 week, or release year, is 2019 or later.
 - **Language:** a dropdown with `Auto: <result>`, `Clean`, `Cursing`, and `Profanity`. The words found are listed below it, unmasked. The override is for cases like a word-list match used in a harmless sense. Setting `Clean` removes the masked words from the comment.
-- **Drugs** and **Alcohol:** dropdowns with `Auto: <result>`, `none`, `passing`, and `pervasive`. Claude's short evidence appears under each one in grey text.
-- **Mature themes:** checkboxes, pre-set from Claude, with the evidence as a tooltip.
+- **Drugs** and **Alcohol:** dropdowns with `Auto: <result>`, `none`, `passing`, and `pervasive`. Claude's short lyric quotes appear under each one in grey text; a quote not found in the displayed lyrics is marked.
+- **Mature themes:** checkboxes, pre-set from Claude, with up to three lyric quotes in the tooltip.
 - **Without an API key**, the dropdowns read `Auto: not checked` and the checkboxes start empty, with a note: "Themes were not checked (no API key)". Setting them by hand still works and replaces the `?` in positions 3-4.
 - Any value the user changes shows a pencil mark (✎) and the words "set by you". **Reset to automatic** clears all overrides for this track.
 

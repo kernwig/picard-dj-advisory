@@ -89,6 +89,20 @@ class OpenDataFolder(BaseAction):
             self.api.logger.warning("Could not open the data folder: %s", folder)
 
 
+class ImportBillboardData(BaseAction):
+    TITLE = "Import Billboard Data…"
+    MENU = MENU
+
+    def callback(self, objs):
+        from .billboard import start_import
+
+        start_import(
+            self.api,
+            self.api.tagger.window,
+            lambda: analyzer(self.api).close_charts(),
+        )
+
+
 ITEM_ACTIONS = (Analyze, Reanalyze, Review, MarkInstrumental)
 
 
@@ -100,6 +114,7 @@ def enable(api: PluginApi) -> None:
         api.register_track_action(action)
         api.register_album_action(action)
         api.register_cluster_action(action)
+    api.register_tools_menu_action(ImportBillboardData)
     api.register_tools_menu_action(OpenDataFolder)
     api.logger.info("DJ Advisory enabled")
 

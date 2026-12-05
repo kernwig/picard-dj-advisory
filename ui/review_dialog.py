@@ -15,6 +15,7 @@ from PyQt6 import QtCore, QtGui, QtWidgets
 from .. import settings
 from ..analyzer import SOURCE_FILE, SOURCE_LRCLIB, SOURCE_USER, Analyzer, apply_comment, track_info
 from ..core import analysis as an
+from ..core import highlight
 from ..core.chartdb import CHARTS
 from ..core.comment import (
     LYRICS_FOUND,
@@ -30,6 +31,8 @@ from ..core.language import CLEAN, CURSING, PROFANITY
 
 PROFANITY_COLOR = "#f4a6a6"
 CURSING_COLOR = "#fbe29a"
+SUBSTANCE_COLOR = "#b8e3d3"
+THEME_COLOR = "#b9d8f2"
 SET_BY_YOU = "✎ set by you"
 GENRE_DATA_ENDS = 2019
 
@@ -55,12 +58,18 @@ def _clear_layout(layout: QtWidgets.QLayout) -> None:
 
 
 def highlighted_html(text: str, spans: list[tuple[int, int, str]]) -> str:
-    """Lyrics as HTML with cursing and profanity words highlighted."""
+    """Lyrics as HTML with detected words and classifier quotes highlighted."""
     parts = []
     pos = 0
-    for start, end, kind in spans:
+    colors = {
+        PROFANITY: PROFANITY_COLOR,
+        CURSING: CURSING_COLOR,
+        highlight.SUBSTANCE: SUBSTANCE_COLOR,
+        highlight.THEME: THEME_COLOR,
+    }
+    for start, end, kind in highlight.paint(text, spans):
         parts.append(html.escape(text[pos:start]))
-        color = PROFANITY_COLOR if kind == PROFANITY else CURSING_COLOR
+        color = colors[kind]
         parts.append(f'<span style="background-color:{color}; color:black;">{html.escape(text[start:end])}</span>')
         pos = end
     parts.append(html.escape(text[pos:]))
@@ -360,7 +369,16 @@ class ReviewDialog(QtWidgets.QDialog):
         self.edit_button.setText("Edit")
         self.lyrics_view.setReadOnly(True)
         self._raw_lyrics = text
-        self.lyrics_view.setHtml(highlighted_html(text, self.analyzer.detector.spans(text)))
+        spans = self.analyzer.detector.spans(text)
+        for category, quotes in ev.quotes.items():
+            if category in ("drugs", "alcohol"):
+                kind = highlight.SUBSTANCE
+            elif category in ("sexual", "violence", "self_harm", "crime", "gambling"):
+                kind = highlight.THEME
+            else:
+                continue
+            spans.extend((start, end, kind) for quote in quotes for start, end in highlight.find_quote(text, quote))
+        self.lyrics_view.setHtml(highlighted_html(text, spans))
 
     def _show_instrumental(self, ev: an.Evaluation, overrides: dict) -> None:
         with QtCore.QSignalBlocker(self.instrumental_box):
@@ -436,16 +454,22 @@ class ReviewDialog(QtWidgets.QDialog):
         self.drugs_mark.setVisible(an.OV_DRUGS in overrides)
         self.alcohol_mark.setVisible(an.OV_ALCOHOL in overrides)
         for label, name in ((self.drugs_evidence, "drugs"), (self.alcohol_evidence, "alcohol")):
-            text = ev.evidence.get(name, "")
-            label.setText(text)
-            label.setVisible(bool(text))
+            quotes = ev.quotes.get(name, [])
+            lines = []
+            for quote in quotes:
+                text = f"“{quote}”"
+                if not highlight.find_quote(self._raw_lyrics, quote):
+                    text += " (not found in lyrics)"
+                lines.append(text)
+            label.setText("; ".join(lines))
+            label.setVisible(bool(lines))
         present = ev.findings.themes or set()
         for key, box in self.theme_boxes.items():
             with QtCore.QSignalBlocker(box):
                 box.setChecked(key in present)
             claude_key = "sexual" if key == "sex" else key
-            evidence = ev.evidence.get(claude_key, "")
-            box.setToolTip(f"Claude: {evidence}" if evidence else "")
+            quotes = ev.quotes.get(claude_key, [])
+            box.setToolTip("\n".join(f"“{quote}”" for quote in quotes))
         self.themes_mark.setVisible(an.OV_THEMES in overrides)
         note = ""
         if ev.findings.lyrics == LYRICS_FOUND and ev.auto_drugs is None:
@@ -455,8 +479,8 @@ class ReviewDialog(QtWidgets.QDialog):
                 note = "Themes were not checked yet. Re-analyze to check them."
         elif ev.findings.lyrics == LYRICS_NONE:
             note = "Themes can't be checked without lyrics."
-        if any(ev.evidence.get(k) for k in ("sexual", "violence", "self_harm", "crime", "gambling")):
-            note = "Hover over a theme to see Claude's evidence."
+        if any(ev.quotes.get(k) for k in ("sexual", "violence", "self_harm", "crime", "gambling")):
+            note = "Hover over a theme to see Claude's lyric quotes."
         self.themes_note.setText(note)
         self.themes_note.setVisible(bool(note))
 

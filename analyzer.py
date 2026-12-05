@@ -159,9 +159,13 @@ class Analyzer(QtCore.QObject):
         if self._cache is not None:
             self._cache.close()
             self._cache = None
+        self.close_charts()
+
+    def close_charts(self) -> None:
         if self._charts is not None:
             self._charts.close()
             self._charts = None
+        self._charts_mtime = None
 
     def reload_settings(self) -> None:
         """Re-read the word lists and junk patterns, so edits apply to the next run."""

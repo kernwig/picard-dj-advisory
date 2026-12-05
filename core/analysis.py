@@ -137,7 +137,7 @@ class Evaluation:
     auto_drugs: str | None = None
     auto_alcohol: str | None = None
     auto_themes: set[str] | None = None
-    evidence: dict[str, str] = field(default_factory=dict)  # Claude's evidence, by category
+    quotes: dict[str, list[str]] = field(default_factory=dict)  # Claude's lyric quotes, by category
     weekly: list[WeeklyMatch] = field(default_factory=list)
     year_end: list[YearEndMatch] = field(default_factory=list)
     excluded: set[str] = field(default_factory=set)
@@ -155,6 +155,22 @@ def _themes_from_classifier(result: Mapping[str, Any] | None) -> tuple[str | Non
     names = {"sexual": "sex", "sex": "sex"}
     themes = {names.get(k, k) for k, v in result.items() if v is True and names.get(k, k) in THEME_KEYS}
     return drugs, alcohol, themes
+
+
+def _quotes_from_classifier(result: Mapping[str, Any]) -> dict[str, list[str]]:
+    """Read current quote lists or the legacy single-string evidence cache."""
+    source = result.get("quotes")
+    if not isinstance(source, Mapping):
+        source = result.get("evidence")
+    if not isinstance(source, Mapping):
+        return {}
+    quotes: dict[str, list[str]] = {}
+    for category, values in source.items():
+        candidates = values if isinstance(values, list) else [values] if isinstance(values, str) else []
+        cleaned = [quote for value in candidates if value is not None and (quote := str(value).strip())][:3]
+        if cleaned:
+            quotes[str(category)] = cleaned
+    return quotes
 
 
 def evaluate(
@@ -233,11 +249,11 @@ def evaluate(
     # Substances and mature themes: from Claude when classified, then overrides.
     auto_drugs = auto_alcohol = None
     auto_themes = None
-    evidence: dict[str, str] = {}
+    quotes: dict[str, list[str]] = {}
     if f.lyrics == LYRICS_FOUND:
         auto_drugs, auto_alcohol, auto_themes = _themes_from_classifier(themes)
-        if themes and isinstance(themes.get("evidence"), dict):
-            evidence = {str(k): str(v) for k, v in themes["evidence"].items() if v}
+        if themes:
+            quotes = _quotes_from_classifier(themes)
         if themes is None and themes_error:
             f.failed = True
             problem = f"theme check failed ({themes_error})"
@@ -274,7 +290,7 @@ def evaluate(
         auto_drugs=auto_drugs,
         auto_alcohol=auto_alcohol,
         auto_themes=auto_themes,
-        evidence=evidence,
+        quotes=quotes,
         weekly=list(weekly),
         year_end=list(year_end),
         excluded=excluded,
