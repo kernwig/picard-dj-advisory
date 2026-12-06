@@ -19,8 +19,10 @@ from .comment import (
     LYRICS_INSTRUMENTAL,
     LYRICS_NONE,
     LYRICS_PENDING,
+    NONE,
     SUBSTANCE_LEVELS,
     THEME_KEYS,
+    THEME_LEVELS,
     Findings,
     build_code,
     build_comment,
@@ -39,7 +41,7 @@ OV_INSTRUMENTAL = "instrumental"  # bool
 OV_LANGUAGE = "language"  # PROFANITY, CURSING, or CLEAN
 OV_DRUGS = "drugs"  # a substance level
 OV_ALCOHOL = "alcohol"
-OV_THEMES = "themes"  # list of THEME_KEYS present
+OV_THEME_PREFIX = "theme_"  # + a THEME_KEYS key, e.g. "theme_sex": a theme level
 OV_EXCLUDED = "billboard_excluded"  # list of chart entry keys
 
 # Where an instrumental decision came from.
@@ -70,6 +72,11 @@ class TrackInfo:
     embedded_lyrics: str = ""
     comment: str = ""  # current comment in Picard's memory
     year: int | None = None
+
+
+def theme_override(key: str) -> str:
+    """The override name for one mature theme."""
+    return OV_THEME_PREFIX + key
 
 
 def weekly_key(m: WeeklyMatch) -> str:
@@ -136,7 +143,7 @@ class Evaluation:
     language_result: LanguageResult = field(default_factory=LanguageResult)
     auto_drugs: str | None = None
     auto_alcohol: str | None = None
-    auto_themes: set[str] | None = None
+    auto_themes: dict[str, str] | None = None  # theme -> implied/explicit
     quotes: dict[str, list[str]] = field(default_factory=dict)  # Claude's lyric quotes, by category
     weekly: list[WeeklyMatch] = field(default_factory=list)
     year_end: list[YearEndMatch] = field(default_factory=list)
@@ -146,14 +153,25 @@ class Evaluation:
     problem: str = ""  # why the track is incomplete
 
 
-def _themes_from_classifier(result: Mapping[str, Any] | None) -> tuple[str | None, str | None, set[str] | None]:
-    """Map a cached Claude result to (drugs, alcohol, themes)."""
+def _themes_from_classifier(
+    result: Mapping[str, Any] | None,
+) -> tuple[str | None, str | None, dict[str, str] | None]:
+    """Map a cached Claude result to (drugs, alcohol, themes).
+
+    Themes is None unless every theme has a valid level (old true/false results don't).
+    """
     if not result:
         return None, None, None
     drugs = result.get("drugs") if result.get("drugs") in SUBSTANCE_LEVELS else None
     alcohol = result.get("alcohol") if result.get("alcohol") in SUBSTANCE_LEVELS else None
-    names = {"sexual": "sex", "sex": "sex"}
-    themes = {names.get(k, k) for k, v in result.items() if v is True and names.get(k, k) in THEME_KEYS}
+    themes: dict[str, str] | None = {}
+    for key in THEME_KEYS:
+        level = result.get("sexual" if key == "sex" else key)
+        if level not in THEME_LEVELS:
+            themes = None
+            break
+        if level != NONE:
+            themes[key] = level
     return drugs, alcohol, themes
 
 
@@ -258,13 +276,21 @@ def evaluate(
             f.failed = True
             problem = f"theme check failed ({themes_error})"
     f.drugs, f.alcohol = auto_drugs, auto_alcohol
-    f.themes = set(auto_themes) if auto_themes is not None else None
+    f.themes = dict(auto_themes) if auto_themes is not None else None
     if overrides.get(OV_DRUGS) in SUBSTANCE_LEVELS:
         f.drugs = overrides[OV_DRUGS]
     if overrides.get(OV_ALCOHOL) in SUBSTANCE_LEVELS:
         f.alcohol = overrides[OV_ALCOHOL]
-    if isinstance(overrides.get(OV_THEMES), list):
-        f.themes = {k for k in overrides[OV_THEMES] if k in THEME_KEYS}
+    theme_overrides = {k: overrides.get(theme_override(k)) for k in THEME_KEYS}
+    theme_overrides = {k: v for k, v in theme_overrides.items() if v in THEME_LEVELS}
+    if theme_overrides:
+        # Unclassified themes count as none once any theme is set by hand.
+        f.themes = dict(f.themes or {})
+        for key, level in theme_overrides.items():
+            if level == NONE:
+                f.themes.pop(key, None)
+            else:
+                f.themes[key] = level
 
     # Status.
     if f.failed:

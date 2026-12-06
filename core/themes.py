@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from .comment import SUBSTANCE_LEVELS
+from .comment import SUBSTANCE_LEVELS, THEME_LEVELS
 
 HOST = "api.anthropic.com"
 PATH = "/v1/messages"
@@ -42,11 +42,13 @@ or a song about dealing drugs.
 - "none": not mentioned. A word with an innocent meaning, such as "high" for a \
 mood or "pot" for cooking, is not a mention.
 
-Mature themes, each true or false:
-- sexual: sexual activity or sexual innuendo, described or clearly implied. \
-Romance, kissing, attraction, and love alone are not sexual.
-- violence: harm to others, such as fighting, assault, shooting, murder, or war. \
-Harm to oneself is self_harm, not violence.
+Mature themes, each rated "none", "implied", or "explicit":
+- sexual: sexual activity or sexual innuendo. Romance, flirting, kissing, \
+attraction, and love alone are "none".
+- violence: harm to others, such as fighting, assault, shooting, murder, or combat. \
+Harm to oneself is self_harm, not violence. Merely mentioning military service, \
+soldiers, a tour of duty, veterans, police, or weapons is "none" unless the lyric \
+suggests or describes someone being hurt or killed.
 - self_harm: harm to oneself, such as suicide, self-injury, or wanting to die.
 - crime: illegal acts other than violence and drug use, such as theft, robbery, \
 burglary, or fraud.
@@ -55,6 +57,10 @@ A song can have several themes. A murder-suicide is both violence and self_harm.
 Breakup songs, sadness, and heartbreak are not self_harm unless they describe \
 wanting to die or hurting oneself. Figurative language ("you're killing me", \
 "I'm dying to see you") is not violence or self_harm.
+- "implied": suggested rather than described, such as innuendo, a euphemism, \
+the aftermath, or a non-graphic reference to the act.
+- "explicit": the act is named or described directly or graphically.
+- "none": the theme is not there.
 
 Quote and rating rules (apply independently to every category):
 - Return up to three short quotes of exact words from the supplied lyrics, each \
@@ -63,11 +69,13 @@ statement that something is absent as a quote. Do not invent or alter lyric word
 - For drugs and alcohol, "passing" requires a clear brief reference; \
 "pervasive" requires the substance to recur or be a central theme. The rating \
 must reflect the whole lyric, not just the quoted excerpt.
-- For a substance rated "none", return an empty quotes array. For a mature-theme \
-flag marked true, provide at least one quote that directly shows that theme; \
-when false, return an empty quotes array.
-- If no exact lyric quote directly supports a positive rating, choose "none" or \
-false and return an empty quotes array. A lack of evidence is not itself evidence.
+- For mature themes, "implied" requires a quote that suggests the theme; \
+"explicit" requires a quote that names or describes it directly. Rate the \
+strongest line in the whole lyric.
+- For any category rated "none", return an empty quotes array. For any other \
+rating, provide at least one quote that directly shows it.
+- If no exact lyric quote directly supports a rating other than "none", choose \
+"none" and return an empty quotes array. A lack of evidence is not itself evidence.
 
 Examples:
 - "One more drink and I'll call you" once in a love song: alcohol passing.
@@ -77,15 +85,28 @@ Examples:
 high-five is not drug use.
 - "I'm high on life": drugs none, empty quotes; "high" is used innocently.
 - "No drug references found": drugs none, empty quotes; this denial is not a lyric quote.
-- A verse about robbing a liquor store with a gun: violence true, crime true.
-- "I don't want to live without you" as a love line: self_harm false.
+- "Take me to your bedroom and lock the door" or "we didn't sleep at all last \
+night": sexual implied.
+- "I want to feel you inside me" or "jacking off": sexual explicit.
+- "Kiss me under the stars": sexual none; kissing alone is not sexual.
+- "He won't be coming home tonight" after a threat: violence implied.
+- "I put two in his chest": violence explicit.
+- "Davey got back from his first tour": violence none; military service alone is \
+not violence.
+- "I just want to disappear for good": self_harm implied.
+- "Razor on my wrist again": self_harm explicit.
+- "We hit a lick last night": crime implied.
+- "We robbed the store at gunpoint": crime explicit, violence implied.
+- "Letting it ride on red": gambling implied.
+- "Lost the rent money at the casino": gambling explicit.
+- "I don't want to live without you" as a love line: self_harm none.
 """
 
 
 def _quotes(kind: str) -> dict[str, Any]:
     descriptions = {
         "substance": "Return up to three exact lyric quotes, each under 15 words, directly supporting 'passing' or 'pervasive'; use an empty array for 'none'. Never explain or state absence.",
-        "theme": "Return up to three exact lyric quotes, each under 15 words, directly showing a true theme; use an empty array when false. Never explain or state absence.",
+        "theme": "Return up to three exact lyric quotes, each under 15 words, directly showing the theme at the 'implied' or 'explicit' level; use an empty array for 'none'. Never explain or state absence.",
     }
     return {"type": "array", "items": {"type": "string"}, "description": descriptions[kind]}
 
@@ -111,12 +132,13 @@ def _schema() -> dict[str, Any]:
             "type": "object",
             "properties": {
                 "quotes": _quotes("theme"),
-                "present": {
-                    "type": "boolean",
-                    "description": "True only when the lyrics directly show this theme; otherwise false.",
+                "level": {
+                    "type": "string",
+                    "enum": list(THEME_LEVELS),
+                    "description": "How directly the lyrics show this theme: absent, suggested, or named/described directly.",
                 },
             },
-            "required": ["quotes", "present"],
+            "required": ["quotes", "level"],
             "additionalProperties": False,
         }
     return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
@@ -165,7 +187,7 @@ KEY_REJECTED = "the API key was not accepted"
 def parse_response(document: Any) -> dict[str, Any]:
     """Turn a Messages API response into the cached result.
 
-    Result: {"drugs": level, "alcohol": level, "sexual": bool, ..., "quotes": {category: [text]}}.
+    Result: {"drugs": level, "alcohol": level, "sexual": level, ..., "quotes": {category: [text]}}.
     Raises ClassificationError if the answer can't be used.
     """
     if not isinstance(document, dict):
@@ -185,26 +207,17 @@ def parse_response(document: Any) -> dict[str, Any]:
 
     result: dict[str, Any] = {}
     quotes: dict[str, list[str]] = {}
-    for name in SUBSTANCES:
-        item = answer.get(name) or {}
-        level = str(item.get("level", "")).strip().lower()  # enum case isn't guaranteed
-        if level not in SUBSTANCE_LEVELS:
-            raise ClassificationError(f"Claude gave no valid level for {name}")
-        result[name] = level
-        raw_quotes = item.get("quotes") or []
-        if not isinstance(raw_quotes, list):
-            raise ClassificationError(f"Claude gave no quote list for {name}")
-        quotes[name] = [quote for raw in raw_quotes if raw is not None and (quote := str(raw).strip())][:3]
-    for name in FLAGS:
-        item = answer.get(name) or {}
-        present = item.get("present")
-        if not isinstance(present, bool):
-            raise ClassificationError(f"Claude gave no answer for {name}")
-        result[name] = present
-        raw_quotes = item.get("quotes") or []
-        if not isinstance(raw_quotes, list):
-            raise ClassificationError(f"Claude gave no quote list for {name}")
-        quotes[name] = [quote for raw in raw_quotes if raw is not None and (quote := str(raw).strip())][:3]
+    for names, levels in ((SUBSTANCES, SUBSTANCE_LEVELS), (FLAGS, THEME_LEVELS)):
+        for name in names:
+            item = answer.get(name) or {}
+            level = str(item.get("level", "")).strip().lower()  # enum case isn't guaranteed
+            if level not in levels:
+                raise ClassificationError(f"Claude gave no valid level for {name}")
+            result[name] = level
+            raw_quotes = item.get("quotes") or []
+            if not isinstance(raw_quotes, list):
+                raise ClassificationError(f"Claude gave no quote list for {name}")
+            quotes[name] = [quote for raw in raw_quotes if raw is not None and (quote := str(raw).strip())][:3]
     result["quotes"] = quotes
     return result
 

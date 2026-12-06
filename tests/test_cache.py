@@ -76,6 +76,26 @@ def test_cache_persists(tmp_path):
     c.close()
 
 
+def test_close_from_another_thread(tmp_path):
+    # Picard's plugin Reload disables the plugin, closing the cache, on a worker thread.
+    import threading
+
+    c = Cache(str(tmp_path / "cache.db"))
+    c.track_id("A", "Song", 180)
+    errors = []
+
+    def close():
+        try:
+            c.close()
+        except Exception as e:  # pragma: no cover - the failure being guarded against
+            errors.append(e)
+
+    t = threading.Thread(target=close)
+    t.start()
+    t.join()
+    assert errors == []
+
+
 def test_timings(cache):
     assert cache.average_timing(default=5.0) == 5.0
     for s in (2.0, 4.0):

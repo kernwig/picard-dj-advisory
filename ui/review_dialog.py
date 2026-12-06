@@ -18,6 +18,8 @@ from ..core import analysis as an
 from ..core import highlight
 from ..core.chartdb import CHARTS
 from ..core.comment import (
+    EXPLICIT,
+    IMPLIED,
     LYRICS_FOUND,
     LYRICS_INSTRUMENTAL,
     LYRICS_NONE,
@@ -35,6 +37,7 @@ SUBSTANCE_COLOR = "#b8e3d3"
 THEME_COLOR = "#b9d8f2"
 SET_BY_YOU = "✎ set by you"
 GENRE_DATA_ENDS = 2019
+BILLBOARD_MAX_HEIGHT = 170  # about 6 rows; longer chart histories scroll inside their frame
 
 LANGUAGE_NAMES = {PROFANITY: "Profanity", CURSING: "Cursing", CLEAN: "Clean"}
 SOURCE_NAMES = {SOURCE_FILE: "File", SOURCE_LRCLIB: "LRCLIB", SOURCE_USER: "Entered by you"}
@@ -45,6 +48,43 @@ def _grey(text: str) -> QtWidgets.QLabel:
     label.setWordWrap(True)
     label.setStyleSheet("color: grey;")
     return label
+
+
+def _mark() -> QtWidgets.QLabel:
+    """A 'set by you' mark that keeps its space when hidden, so rows don't shift."""
+    label = QtWidgets.QLabel(SET_BY_YOU)
+    label.setStyleSheet("color: grey;")
+    policy = label.sizePolicy()
+    policy.setRetainSizeWhenHidden(True)
+    label.setSizePolicy(policy)
+    return label
+
+
+class ElidedLabel(QtWidgets.QLabel):
+    """One line of grey text, cut off with an ellipsis; the tooltip shows it all."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._full = ""
+        self.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        self.setStyleSheet("color: grey;")
+        self.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Preferred)
+
+    def set_full_text(self, text: str, tooltip: str = "") -> None:
+        self._full = text
+        self.setToolTip(tooltip or text)
+        self._elide()
+
+    def full_text(self) -> str:
+        return self._full
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._elide()
+
+    def _elide(self) -> None:
+        metrics = QtGui.QFontMetrics(self.font())
+        super().setText(metrics.elidedText(self._full, QtCore.Qt.TextElideMode.ElideRight, max(self.width(), 0)))
 
 
 def _clear_layout(layout: QtWidgets.QLayout) -> None:
@@ -91,7 +131,9 @@ class ReviewDialog(QtWidgets.QDialog):
         self.tid = 0
 
         self.setWindowTitle("DJ Advisory: Review")
-        self.resize(1050, 720)
+        self.resize(1200, 720)
+        # Width only: the height minimum comes from the layout, so rows can never be squeezed into each other.
+        self.setMinimumWidth(900)
         self._build()
         self.analyzer.hold(self.files)
         self.analyzer.file_analyzed.connect(self._on_file_analyzed)
@@ -222,56 +264,65 @@ class ReviewDialog(QtWidgets.QDialog):
         right_layout = QtWidgets.QVBoxLayout(right)
 
         right_layout.addWidget(QtWidgets.QLabel("<b>Billboard</b>"))
-        self.billboard_layout = QtWidgets.QGridLayout()
-        right_layout.addLayout(self.billboard_layout)
-        right_layout.addSpacing(10)
+        billboard = QtWidgets.QWidget()
+        self.billboard_layout = QtWidgets.QGridLayout(billboard)
+        self.billboard_layout.setContentsMargins(0, 0, 0, 0)
+        self.billboard_layout.setVerticalSpacing(2)
+        # Only a long chart history scrolls, inside this capped frame; the panel itself never does.
+        self.billboard_frame = QtWidgets.QScrollArea()
+        self.billboard_frame.setWidgetResizable(True)
+        self.billboard_frame.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+        self.billboard_frame.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.billboard_frame.setWidget(billboard)
+        self.billboard_frame.setMaximumHeight(BILLBOARD_MAX_HEIGHT)
+        right_layout.addWidget(self.billboard_frame)
+        right_layout.addSpacing(6)
 
+        # One grid: label | dropdown | set-by-you mark | quotes or words.
         form = QtWidgets.QGridLayout()
+        form.setVerticalSpacing(4)
         self.language_combo = self._combo(
             [("Clean", CLEAN), ("Cursing", CURSING), ("Profanity", PROFANITY)], an.OV_LANGUAGE
         )
-        self.language_mark = _grey(SET_BY_YOU)
-        self.words_label = QtWidgets.QLabel()
-        self.words_label.setWordWrap(True)
+        self.language_mark = _mark()
+        self.words_label = ElidedLabel()
         levels = [("none", NONE), ("passing", PASSING), ("pervasive", PERVASIVE)]
         self.drugs_combo = self._combo(levels, an.OV_DRUGS)
-        self.drugs_mark = _grey(SET_BY_YOU)
-        self.drugs_evidence = _grey("")
-        self.drugs_evidence.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        self.drugs_mark = _mark()
+        self.drugs_quotes = ElidedLabel()
         self.alcohol_combo = self._combo(levels, an.OV_ALCOHOL)
-        self.alcohol_mark = _grey(SET_BY_YOU)
-        self.alcohol_evidence = _grey("")
-        self.alcohol_evidence.setTextFormat(QtCore.Qt.TextFormat.PlainText)
-        form.addWidget(QtWidgets.QLabel("Language"), 0, 0)
-        form.addWidget(self.language_combo, 0, 1)
-        form.addWidget(self.language_mark, 0, 2)
-        form.addWidget(self.words_label, 1, 1, 1, 2)
-        form.addWidget(QtWidgets.QLabel("Drugs"), 2, 0)
-        form.addWidget(self.drugs_combo, 2, 1)
-        form.addWidget(self.drugs_mark, 2, 2)
-        form.addWidget(self.drugs_evidence, 3, 1, 1, 2)
-        form.addWidget(QtWidgets.QLabel("Alcohol"), 4, 0)
-        form.addWidget(self.alcohol_combo, 4, 1)
-        form.addWidget(self.alcohol_mark, 4, 2)
-        form.addWidget(self.alcohol_evidence, 5, 1, 1, 2)
-        form.setColumnStretch(2, 1)
+        self.alcohol_mark = _mark()
+        self.alcohol_quotes = ElidedLabel()
+        rows = [
+            ("Language", self.language_combo, self.language_mark, self.words_label),
+            ("Drugs", self.drugs_combo, self.drugs_mark, self.drugs_quotes),
+            ("Alcohol", self.alcohol_combo, self.alcohol_mark, self.alcohol_quotes),
+        ]
+        for row, (name, combo, mark, text) in enumerate(rows):
+            form.addWidget(QtWidgets.QLabel(name), row, 0)
+            form.addWidget(combo, row, 1)
+            form.addWidget(mark, row, 2)
+            form.addWidget(text, row, 3)
+        row = len(rows)
+        heading = QtWidgets.QLabel("<b>Mature themes</b>")
+        heading.setContentsMargins(0, 8, 0, 0)
+        form.addWidget(heading, row, 0, 1, 4)
+        row += 1
+        theme_levels = [("none", NONE), ("implied", IMPLIED), ("explicit", EXPLICIT)]
+        self.theme_combos: dict[str, QtWidgets.QComboBox] = {}
+        self.theme_marks: dict[str, QtWidgets.QLabel] = {}
+        self.theme_quotes: dict[str, ElidedLabel] = {}
+        for key, word in THEMES:
+            self.theme_combos[key] = self._combo(theme_levels, an.theme_override(key))
+            self.theme_marks[key] = _mark()
+            self.theme_quotes[key] = ElidedLabel()
+            form.addWidget(QtWidgets.QLabel(word), row, 0)
+            form.addWidget(self.theme_combos[key], row, 1)
+            form.addWidget(self.theme_marks[key], row, 2)
+            form.addWidget(self.theme_quotes[key], row, 3)
+            row += 1
+        form.setColumnStretch(3, 1)
         right_layout.addLayout(form)
-        right_layout.addSpacing(10)
-
-        themes_row = QtWidgets.QHBoxLayout()
-        themes_row.addWidget(QtWidgets.QLabel("<b>Mature themes</b>"))
-        self.themes_mark = _grey(SET_BY_YOU)
-        themes_row.addWidget(self.themes_mark)
-        themes_row.addStretch(1)
-        right_layout.addLayout(themes_row)
-        themes_grid = QtWidgets.QGridLayout()
-        self.theme_boxes: dict[str, QtWidgets.QCheckBox] = {}
-        for i, (key, word) in enumerate(THEMES):
-            box = QtWidgets.QCheckBox(word)
-            box.toggled.connect(self._on_theme)
-            self.theme_boxes[key] = box
-            themes_grid.addWidget(box, i // 3, i % 3)
-        right_layout.addLayout(themes_grid)
         self.themes_note = _grey("")
         right_layout.addWidget(self.themes_note)
 
@@ -280,11 +331,9 @@ class ReviewDialog(QtWidgets.QDialog):
         reset.clicked.connect(self._reset)
         right_layout.addWidget(reset, 0, QtCore.Qt.AlignmentFlag.AlignLeft)
 
-        scroll = QtWidgets.QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setWidget(right)
-        splitter.addWidget(scroll)
-        splitter.setSizes([520, 480])
+        self.right_panel = right
+        splitter.addWidget(right)
+        splitter.setSizes([540, 660])
         return splitter
 
     def _combo(self, items: list[tuple[str, str]], override: str) -> QtWidgets.QComboBox:
@@ -389,49 +438,64 @@ class ReviewDialog(QtWidgets.QDialog):
     def _show_billboard(self, ev: an.Evaluation, info) -> None:
         grid = self.billboard_layout
         _clear_layout(grid)
+        # A compact table: year box | Weekly / Year-end | chart | rank | weeks, then an empty stretch column,
+        # so each column is only as wide as its longest text.
+        columns = 6
         row = 0
         if not ev.charts_imported:
-            grid.addWidget(_grey("Billboard data is not imported yet."), row, 0, 1, 4)
+            grid.addWidget(_grey("Billboard data is not imported yet."), row, 0, 1, columns)
+            self._fit_billboard()
             return
+        notes = []
         if not ev.weekly and not ev.year_end:
-            grid.addWidget(_grey("No chart history found."), row, 0, 1, 4)
-            row += 1
-        if ev.weekly:
-            grid.addWidget(QtWidgets.QLabel("Weekly"), row, 0, 1, 4)
-            row += 1
-            for m in ev.weekly:
-                key = an.weekly_key(m)
-                box = QtWidgets.QCheckBox(m.peak_date[:4])
-                box.setChecked(key not in ev.excluded)
-                box.toggled.connect(lambda checked, k=key: self._on_chart_toggled(k, checked))
-                grid.addWidget(box, row, 0)
-                grid.addWidget(QtWidgets.QLabel(CHARTS.get(m.chart, m.chart)), row, 1)
-                grid.addWidget(QtWidgets.QLabel(f"#{m.peak}"), row, 2)
-                grid.addWidget(QtWidgets.QLabel(f"{m.weeks} wks"), row, 3)
-                row += 1
-        if ev.year_end:
-            grid.addWidget(QtWidgets.QLabel("Year-end"), row, 0, 1, 4)
-            row += 1
-            for m in ev.year_end:
-                key = an.year_end_key(m)
-                box = QtWidgets.QCheckBox(str(m.year))
-                box.setChecked(key not in ev.excluded)
-                box.toggled.connect(lambda checked, k=key: self._on_chart_toggled(k, checked))
-                grid.addWidget(box, row, 0)
-                grid.addWidget(QtWidgets.QLabel(CHARTS.get(m.chart, m.chart)), row, 1)
-                grid.addWidget(QtWidgets.QLabel(f"#{m.rank}"), row, 2)
-                row += 1
-        if ev.weekly or ev.year_end:
-            grid.addWidget(_grey("Uncheck a wrong match to drop it."), row, 0, 1, 4)
+            notes.append("No chart history found.")
+        entries = [
+            (an.weekly_key(m), m.peak_date[:4], "Weekly", m.chart, m.peak, f"{m.weeks} wks") for m in ev.weekly
+        ] + [(an.year_end_key(m), str(m.year), "Year-end", m.chart, m.rank, "") for m in ev.year_end]
+        right = QtCore.Qt.AlignmentFlag.AlignRight | QtCore.Qt.AlignmentFlag.AlignVCenter
+        for key, year, kind, chart, rank, weeks in entries:
+            box = QtWidgets.QCheckBox(year)
+            box.setChecked(key not in ev.excluded)
+            box.setToolTip("Uncheck a wrong match to drop it.")
+            box.toggled.connect(lambda checked, k=key: self._on_chart_toggled(k, checked))
+            grid.addWidget(box, row, 0)
+            grid.addWidget(QtWidgets.QLabel(kind), row, 1)
+            grid.addWidget(QtWidgets.QLabel(CHARTS.get(chart, chart)), row, 2)
+            grid.addWidget(QtWidgets.QLabel(f"#{rank}"), row, 3, right)
+            if weeks:
+                grid.addWidget(QtWidgets.QLabel(weeks), row, 4, right)
             row += 1
         if ev.from_original:
-            grid.addWidget(_grey("Chart history of the original song; this remix didn't chart."), row, 0, 1, 4)
-            row += 1
+            notes.append("Chart history of the original song; this remix didn't chart.")
         hot_years = [int(m.peak_date[:4]) for m in ev.weekly if m.chart == "Hot"]
         first_year = min(hot_years) if hot_years else info.year
         if first_year and first_year >= GENRE_DATA_ENDS:
-            grid.addWidget(_grey("Genre chart data ends in 2018."), row, 0, 1, 4)
-        grid.setColumnStretch(1, 1)
+            notes.append("Genre chart data ends in 2018.")
+        if notes:
+            note = _grey(" ".join(notes))
+            grid.addWidget(note, row, 0, 1, columns)
+        for column in range(columns - 1):
+            grid.setColumnStretch(column, 0)
+        grid.setColumnStretch(columns - 1, 1)
+        grid.setHorizontalSpacing(12)
+        self._fit_billboard()
+
+    def _fit_billboard(self) -> None:
+        """Size the Billboard frame to its rows, up to the cap; beyond that it scrolls.
+
+        Rows added to a visible dialog are shown on the next event loop pass, so measure again then.
+        """
+
+        def fit() -> None:
+            try:
+                self.billboard_layout.activate()
+                height = self.billboard_layout.sizeHint().height()
+                self.billboard_frame.setFixedHeight(min(height, BILLBOARD_MAX_HEIGHT))
+            except RuntimeError:  # the dialog was closed and deleted first
+                pass
+
+        fit()
+        QtCore.QTimer.singleShot(0, fit)
 
     def _set_combo(self, combo: QtWidgets.QComboBox, auto_text: str, value) -> None:
         with QtCore.QSignalBlocker(combo):
@@ -445,32 +509,30 @@ class ReviewDialog(QtWidgets.QDialog):
         self.language_mark.setVisible(an.OV_LANGUAGE in overrides)
         result = ev.language_result
         words = result.profanity + result.cursing
-        self.words_label.setText(", ".join(f"{w} ×{result.counts.get(w, 1)}" for w in words))
-        self.words_label.setVisible(bool(words))
+        self.words_label.set_full_text(", ".join(f"{w} ×{result.counts.get(w, 1)}" for w in words))
+
+    def _set_quotes(self, label: ElidedLabel, quotes: list[str]) -> None:
+        lines = []
+        for quote in quotes:
+            text = f"“{quote}”"
+            if not highlight.find_quote(self._raw_lyrics, quote):
+                text += " (not found in lyrics)"
+            lines.append(text)
+        label.set_full_text("; ".join(lines), "\n".join(lines))
 
     def _show_themes(self, ev: an.Evaluation, overrides: dict) -> None:
         self._set_combo(self.drugs_combo, ev.auto_drugs or "not checked", overrides.get(an.OV_DRUGS))
         self._set_combo(self.alcohol_combo, ev.auto_alcohol or "not checked", overrides.get(an.OV_ALCOHOL))
         self.drugs_mark.setVisible(an.OV_DRUGS in overrides)
         self.alcohol_mark.setVisible(an.OV_ALCOHOL in overrides)
-        for label, name in ((self.drugs_evidence, "drugs"), (self.alcohol_evidence, "alcohol")):
-            quotes = ev.quotes.get(name, [])
-            lines = []
-            for quote in quotes:
-                text = f"“{quote}”"
-                if not highlight.find_quote(self._raw_lyrics, quote):
-                    text += " (not found in lyrics)"
-                lines.append(text)
-            label.setText("; ".join(lines))
-            label.setVisible(bool(lines))
-        present = ev.findings.themes or set()
-        for key, box in self.theme_boxes.items():
-            with QtCore.QSignalBlocker(box):
-                box.setChecked(key in present)
-            claude_key = "sexual" if key == "sex" else key
-            quotes = ev.quotes.get(claude_key, [])
-            box.setToolTip("\n".join(f"“{quote}”" for quote in quotes))
-        self.themes_mark.setVisible(an.OV_THEMES in overrides)
+        self._set_quotes(self.drugs_quotes, ev.quotes.get("drugs", []))
+        self._set_quotes(self.alcohol_quotes, ev.quotes.get("alcohol", []))
+        for key, combo in self.theme_combos.items():
+            name = an.theme_override(key)
+            auto = ev.auto_themes.get(key, NONE) if ev.auto_themes is not None else "not checked"
+            self._set_combo(combo, auto, overrides.get(name))
+            self.theme_marks[key].setVisible(name in overrides)
+            self._set_quotes(self.theme_quotes[key], ev.quotes.get("sexual" if key == "sex" else key, []))
         note = ""
         if ev.findings.lyrics == LYRICS_FOUND and ev.auto_drugs is None:
             if not settings.api_key(self.api):
@@ -479,8 +541,6 @@ class ReviewDialog(QtWidgets.QDialog):
                 note = "Themes were not checked yet. Re-analyze to check them."
         elif ev.findings.lyrics == LYRICS_NONE:
             note = "Themes can't be checked without lyrics."
-        if any(ev.quotes.get(k) for k in ("sexual", "violence", "self_harm", "crime", "gambling")):
-            note = "Hover over a theme to see Claude's lyric quotes."
         self.themes_note.setText(note)
         self.themes_note.setVisible(bool(note))
 
@@ -504,9 +564,6 @@ class ReviewDialog(QtWidgets.QDialog):
 
     def _on_instrumental(self, checked: bool) -> None:
         self._override(an.OV_INSTRUMENTAL, checked)
-
-    def _on_theme(self, _checked: bool) -> None:
-        self._override(an.OV_THEMES, [key for key, box in self.theme_boxes.items() if box.isChecked()])
 
     def _on_chart_toggled(self, key: str, checked: bool) -> None:
         excluded = set(self.analyzer.cache.get_overrides(self.tid).get(an.OV_EXCLUDED) or [])

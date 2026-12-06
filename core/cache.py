@@ -67,7 +67,8 @@ class Lyrics:
 
 class Cache:
     def __init__(self, path: str):
-        self.conn = sqlite3.connect(path)
+        # Used on Picard's main thread only, but Picard may disable the plugin (and close this) from a worker thread.
+        self.conn = sqlite3.connect(path, check_same_thread=False)
         self.conn.executescript(_SCHEMA)
         self.conn.execute(
             "INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', ?)", (str(SCHEMA_VERSION),)

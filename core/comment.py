@@ -17,15 +17,17 @@ from typing import Iterable
 from .language import CLEAN, CURSING, PROFANITY, masked_words
 
 SEPARATOR = " / "
-CODE_RE = re.compile(r"^[1-9?-][-CP?][-aAdD?][-MSVhcg?](?: |$)")
+CODE_RE = re.compile(r"^[1-9?-][-CP?][-aAdD?][-mMsSvVhHcCgG?](?: |$)")
 
 # Chart short names in tie-break order: the Hot 100 first.
 CHART_ORDER = ("Hot", "Country", "R&B/Hip-Hop", "Latin", "Pop", "Rock", "Dance/Electronic")
 
 NONE, PASSING, PERVASIVE = "none", "passing", "pervasive"
 SUBSTANCE_LEVELS = (NONE, PASSING, PERVASIVE)
+IMPLIED, EXPLICIT = "implied", "explicit"
+THEME_LEVELS = (NONE, IMPLIED, EXPLICIT)
 
-# Mature themes in precedence order, with the word used in the details.
+# Mature themes in precedence order, with the name shown in the review dialog.
 THEMES = (
     ("sex", "Sex"),
     ("violence", "Violence"),
@@ -34,6 +36,9 @@ THEMES = (
     ("gambling", "Gambling"),
 )
 THEME_KEYS = tuple(key for key, _ in THEMES)
+# Code letter (explicit) for each theme. Sex, violence, and self-harm together make M.
+THEME_LETTERS = {"sex": "S", "violence": "V", "self_harm": "H", "crime": "C", "gambling": "G"}
+M_GROUP = ("sex", "violence", "self_harm")
 
 # Lyrics outcomes.
 LYRICS_FOUND = "found"
@@ -79,8 +84,8 @@ class Findings:
     drugs: str | None = None
     alcohol: str | None = None
 
-    # Mature themes present (keys from THEME_KEYS). None if not classified.
-    themes: set[str] | None = None
+    # Mature themes present: THEME_KEYS key -> IMPLIED or EXPLICIT. None if not classified.
+    themes: dict[str, str] | None = None
 
     # True when a step errored after its retries.
     failed: bool = False
@@ -131,11 +136,14 @@ def _code_themes(f: Findings) -> str:
         return "-"
     if f.themes is None:
         return "?"
-    if "sex" in f.themes and "violence" in f.themes:
-        return "M"
-    for key, letter in (("sex", "S"), ("violence", "V"), ("self_harm", "h"), ("crime", "c"), ("gambling", "g")):
-        if key in f.themes:
-            return letter
+    levels = {k: v for k, v in f.themes.items() if v in (IMPLIED, EXPLICIT)}
+    group = [k for k in M_GROUP if k in levels]
+    if len(group) >= 2:
+        return "M" if any(levels[k] == EXPLICIT for k in group) else "m"
+    for key in THEME_KEYS:
+        if key in levels:
+            letter = THEME_LETTERS[key]
+            return letter if levels[key] == EXPLICIT else letter.lower()
     return "-"
 
 
@@ -174,7 +182,14 @@ def _substance_word(name: str, level: str | None) -> list[str]:
 def _theme_details(f: Findings) -> list[str]:
     if _instrumental(f) or not f.themes:
         return []
-    return [word for key, word in THEMES if key in f.themes]
+    words = []
+    for key in THEME_KEYS:
+        word = key.replace("_", "-")
+        if f.themes.get(key) == EXPLICIT:
+            words.append(word.upper())
+        elif f.themes.get(key) == IMPLIED:
+            words.append(word)
+    return words
 
 
 def build_details(f: Findings) -> list[str]:

@@ -120,7 +120,12 @@ def enable(api: PluginApi) -> None:
 
 
 def disable() -> None:
+    # Must not raise: Picard removes the plugin's menu items only after this returns,
+    # so an error here leaves duplicates behind on the next enable.
     global _analyzer
-    if _analyzer is not None:
-        _analyzer.close()
-        _analyzer = None
+    analyzer_, _analyzer = _analyzer, None
+    if analyzer_ is not None:
+        try:
+            analyzer_.close()
+        except Exception:
+            analyzer_.api.logger.error("DJ Advisory: error closing on disable", exc_info=True)

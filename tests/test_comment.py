@@ -8,6 +8,8 @@ from core.comment import (
     LYRICS_FOUND,
     LYRICS_INSTRUMENTAL,
     LYRICS_NONE,
+    EXPLICIT,
+    IMPLIED,
     NONE,
     PASSING,
     PERVASIVE,
@@ -31,7 +33,7 @@ def clean(**kw):
         language=CLEAN,
         drugs=NONE,
         alcohol=NONE,
-        themes=set(),
+        themes={},
     )
     base.update(kw)
     return Findings(**base)
@@ -59,10 +61,10 @@ def test_plan_examples():
                 cursing_words=["damn"],
                 drugs=PASSING,
                 alcohol=PERVASIVE,
-                themes={"sex", "violence"},
+                themes={"sex": EXPLICIT, "violence": IMPLIED},
             ),
             "",
-            "-PDM F** S** D** drugs ALCOHOL Sex Violence",
+            "-PDM F** S** D** drugs ALCOHOL SEX violence",
         ),
         (
             clean(weekly=[WeeklyPeak("Country", 7, 1994)], alcohol=PASSING),
@@ -103,8 +105,8 @@ def test_plan_examples():
             "",
             "5--- 1969#5Hot Instrumental",
         ),
-        (clean(drugs=PERVASIVE, themes={"self_harm"}), "", "--Dh DRUGS Self-harm"),
-        (clean(themes={"crime"}), "", "---c Crime"),
+        (clean(drugs=PERVASIVE, themes={"self_harm": IMPLIED}), "", "--Dh DRUGS self-harm"),
+        (clean(themes={"crime": EXPLICIT}), "", "---C CRIME"),
         (clean(), "", "----"),
         (clean(), "Warmup opener / ends cold", "---- / Warmup opener / ends cold"),
     ]
@@ -154,23 +156,42 @@ def test_substance_code(drugs, alcohol, expected):
 @pytest.mark.parametrize(
     "themes, expected",
     [
-        (set(), "-"),
-        ({"sex", "violence", "crime"}, "M"),
-        ({"sex", "gambling"}, "S"),
-        ({"violence", "self_harm"}, "V"),
-        ({"self_harm", "crime"}, "h"),
-        ({"crime", "gambling"}, "c"),
-        ({"gambling"}, "g"),
+        ({}, "-"),
         (None, "?"),
+        ({"violence": IMPLIED, "self_harm": EXPLICIT}, "M"),
+        ({"sex": IMPLIED, "self_harm": IMPLIED}, "m"),
+        ({"sex": IMPLIED, "violence": IMPLIED, "crime": EXPLICIT}, "m"),
+        ({"sex": EXPLICIT, "violence": IMPLIED}, "M"),
+        ({"sex": IMPLIED, "violence": IMPLIED, "self_harm": IMPLIED}, "m"),
+        ({"violence": EXPLICIT}, "V"),
+        ({"sex": IMPLIED, "gambling": EXPLICIT}, "s"),
+        ({"self_harm": IMPLIED, "crime": EXPLICIT}, "h"),
+        ({"crime": EXPLICIT, "gambling": IMPLIED}, "C"),
+        ({"crime": IMPLIED}, "c"),
+        ({"gambling": IMPLIED}, "g"),
+        ({"gambling": EXPLICIT}, "G"),
+        ({"crime": NONE}, "-"),
     ],
 )
 def test_theme_code(themes, expected):
     assert build_code(clean(themes=themes))[3] == expected
 
 
+def test_instrumental_theme_code():
+    f = Findings(weekly=[], lyrics=LYRICS_INSTRUMENTAL, themes={"sex": EXPLICIT})
+    assert build_code(f) == "----"
+
+
 def test_all_themes_listed_in_precedence_order():
-    f = clean(themes={"gambling", "crime", "self_harm", "violence", "sex"})
-    assert build_comment(f) == "---M Sex Violence Self-harm Crime Gambling"
+    f = clean(
+        themes={"gambling": IMPLIED, "crime": EXPLICIT, "self_harm": IMPLIED, "violence": EXPLICIT, "sex": IMPLIED}
+    )
+    assert build_comment(f) == "---M sex VIOLENCE self-harm CRIME gambling"
+
+
+@pytest.mark.parametrize("comment", ["3C-m x", "1P-H", "--Ds", "---G GAMBLING", "---v violence"])
+def test_theme_letters_parse_as_generated(comment):
+    assert is_generated(comment)
 
 
 def test_clean_override_lists_no_words():

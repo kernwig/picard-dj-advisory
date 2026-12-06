@@ -204,7 +204,8 @@ class Analyzer(QtCore.QObject):
             if self._charts is not None:
                 self._charts.close()
             try:
-                self._charts = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+                # check_same_thread=False: Picard may disable the plugin (closing this) from a worker thread.
+                self._charts = sqlite3.connect(f"file:{path}?mode=ro", uri=True, check_same_thread=False)
                 self._charts_mtime = mtime
                 self._told_no_charts = False
                 self.api.logger.debug("DJ Advisory: opened chart database %s", path)
@@ -402,7 +403,7 @@ class Analyzer(QtCore.QObject):
                         info.title,
                         result.get("drugs"),
                         result.get("alcohol"),
-                        [k for k in ("sexual", "violence", "self_harm", "crime", "gambling") if result.get(k)],
+                        {k: v for k in themes_core.FLAGS if (v := result.get(k)) not in (None, "none")},
                     )
                     self.cache.set_themes(tid, result, model)
                     self._theme_failures.pop(file, None)

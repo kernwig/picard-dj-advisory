@@ -183,16 +183,16 @@ Opened with **DJ Advisory > Review...**. It steps through the selected tracks wi
 │ │                                │ │   ☑ 1987  Hot             #24          │
 │ │                                │ │   (uncheck a wrong match to drop it)   │
 │ │                                │ │                                        │
-│ │                                │ │  Language   [Auto: Cursing      ▾]     │
-│ │                                │ │    hell ×2, damn ×1                    │
-│ │                                │ │                                        │
-│ │                                │ │  Drugs      [Auto: none         ▾]     │
-│ │                                │ │  Alcohol    [Auto: passing      ▾]     │
-│ │                                │ │    "one more drink before I go"        │
-│ │                                │ │                                        │
+│ │                                │ │  Language  [Auto: Cursing ▾]  hell ×2… │
+│ │                                │ │  Drugs     [Auto: none    ▾]           │
+│ │                                │ │  Alcohol   [Auto: passing ▾]  "one mo… │
 │ │                                │ │  Mature themes                         │
-│ │                                │ │   ☐ Sex   ☐ Violence   ☐ Self-harm     │
-│ │                                │ │   ☐ Crime ☐ Gambling                   │
+│ │                                │ │  Sex       [Auto: implied ▾]  "we did… │
+│ │                                │ │  Violence  [Auto: none    ▾]           │
+│ │                                │ │  Self-harm [Auto: none    ▾]           │
+│ │                                │ │  Crime     [explicit ▾] ✎ set by you   │
+│ │                                │ │  Gambling  [Auto: none    ▾]           │
+│ │                                │ │                                        │
 │ └────────────────────────────────┘ │                                        │
 │  ☐ Instrumental                    │  [Reset to automatic]                  │
 ├────────────────────────────────────┴────────────────────────────────────────┤
@@ -213,17 +213,18 @@ Chart names in the dialog are shown in full ("R&B/Hip-Hop"). The comment uses th
 - For a track that hasn't been analyzed, the dialog shows `Not analyzed` and an **Analyze** button in place of the findings.
 
 ### Lyrics (left)
-- Read-only by default, with profanity, cursing, substance quotes, and mature-theme quotes highlighted in distinct category colors. Quote matching ignores case and punctuation; unmatched quotes remain visible under the substance controls.
+- Read-only by default, with profanity, cursing, substance quotes, and mature-theme quotes highlighted in distinct category colors. Quote matching ignores case and punctuation; unmatched quotes remain visible next to their dropdown.
 - **Source** shows `File`, `LRCLIB`, `Entered by you`, `None found`, or `Instrumental`.
 - **Edit** makes the text editable, for pasting lyrics when LRCLIB has none or fixing wrong ones. When the user leaves edit mode, the lyrics are saved to the cache, language detection re-runs at once, and the themes are re-classified with one Claude call. Lyrics entered by hand are never replaced by **Re-analyze**.
 - **Instrumental** checkbox: checked when any automatic source detected it, with a note naming the source. Changing it is an override.
 
 ### Findings (right)
 - **Billboard:** weekly matches with year, chart, peak, and weeks on chart, then year-end matches with year, chart, and rank. Unchecking a match excludes it from the comment. Unchecking a weekly match also removes it from the first code character. Exclusions are remembered. When a remix has no chart history of its own, a grey note says "Chart history of the original song; this remix didn't chart." Below the list, a grey note says "Genre chart data ends in 2018" for tracks whose first Hot 100 week, or release year, is 2019 or later.
-- **Language:** a dropdown with `Auto: <result>`, `Clean`, `Cursing`, and `Profanity`. The words found are listed below it, unmasked. The override is for cases like a word-list match used in a harmless sense. Setting `Clean` removes the masked words from the comment.
-- **Drugs** and **Alcohol:** dropdowns with `Auto: <result>`, `none`, `passing`, and `pervasive`. Claude's short lyric quotes appear under each one in grey text; a quote not found in the displayed lyrics is marked.
-- **Mature themes:** checkboxes, pre-set from Claude, with up to three lyric quotes in the tooltip.
-- **Without an API key**, the dropdowns read `Auto: not checked` and the checkboxes start empty, with a note: "Themes were not checked (no API key)". Setting them by hand still works and replaces the `?` in positions 3-4.
+- **Layout:** every category is one row: label, dropdown, "set by you" mark, then its words or quotes on the same line, cut off with "…" when too long; the tooltip shows the full text, one quote per line. The right panel never scrolls. A long Billboard history scrolls inside its own frame of about six rows. The dialog opens at 1200×720 and fits a 1280×800 screen.
+- **Language:** a dropdown with `Auto: <result>`, `Clean`, `Cursing`, and `Profanity`. The words found are listed next to it, unmasked. The override is for cases like a word-list match used in a harmless sense. Setting `Clean` removes the masked words from the comment.
+- **Drugs** and **Alcohol:** dropdowns with `Auto: <result>`, `none`, `passing`, and `pervasive`. Claude's short lyric quotes appear next to each one in grey text; a quote not found in the displayed lyrics is marked "(not found in lyrics)".
+- **Mature themes:** Sex, Violence, Self-harm, Crime, and Gambling, each a dropdown with `Auto: <result>`, `none`, `implied`, and `explicit`, with up to three lyric quotes next to it. Each theme is its own override.
+- **Without an API key**, the dropdowns read `Auto: not checked`, with a note: "Themes were not checked (no API key)". Setting them by hand still works and replaces the `?` in positions 3-4; once any theme is set by hand, the others count as none.
 - Any value the user changes shows a pencil mark (✎) and the words "set by you". **Reset to automatic** clears all overrides for this track.
 
 ### Comment (bottom)

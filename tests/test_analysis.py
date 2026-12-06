@@ -81,20 +81,38 @@ def test_overrides():
             an.OV_LANGUAGE: "-",
             an.OV_DRUGS: "none",
             an.OV_ALCOHOL: "passing",
-            an.OV_THEMES: ["violence", "bogus"],
+            an.theme_override("violence"): "explicit",
+            an.theme_override("crime"): "bogus",
             an.OV_EXCLUDED: ["w:Hot", "y:Hot:1987"],
         }
     )
-    assert ev.comment == "9-aV 1987#9R&B/Hip-Hop alcohol Violence"
+    assert ev.comment == "9-aV 1987#9R&B/Hip-Hop alcohol VIOLENCE"
     assert ev.auto_language == "C"  # the automatic value is still reported
 
 
 def test_classifier_result_mapping():
-    themes = {"drugs": "passing", "alcohol": "none", "sexual": True, "violence": False, "crime": True}
+    themes = {
+        "drugs": "passing",
+        "alcohol": "none",
+        "sexual": "implied",
+        "violence": "none",
+        "self_harm": "none",
+        "crime": "explicit",
+        "gambling": "none",
+    }
     ev = run(themes=themes)
-    assert ev.code == "3CdS"
+    assert ev.code == "3Cds"
     assert ev.status == an.COMPLETE
-    assert ev.comment.endswith("drugs Sex Crime")
+    assert ev.comment.endswith("drugs sex CRIME")
+
+    over = run(themes=themes, overrides={an.theme_override("sex"): "none", an.theme_override("gambling"): "implied"})
+    assert over.code == "3CdC" and over.comment.endswith("drugs CRIME gambling")
+    assert over.auto_themes == {"sex": "implied", "crime": "explicit"}
+
+
+def test_legacy_boolean_themes_are_unclassified():
+    ev = run(themes={"drugs": "none", "alcohol": "none", "sexual": True, "violence": False})
+    assert ev.code[3] == "?"
 
 
 def test_note_and_junk():

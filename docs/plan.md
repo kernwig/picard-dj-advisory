@@ -113,13 +113,19 @@ So word-list edits and new Billboard data take effect on the next **Analyze** wi
 | 1 | Best weekly peak across all Billboard charts | `1`-`9`; `-` if not charted or no peak in the top 9; `?` if no Billboard data is imported. Year-end ranks don't affect it. |
 | 2 | Language | `P` profanity, `C` cursing, `-` clean, `?` no lyrics |
 | 3 | Substances | See the table below |
-| 4 | Mature themes, highest precedence first | `M` sexual and violence, `S` sexual, `V` violence, `h` self-harm, `c` crime, `g` gambling, `-` none, `?` no lyrics |
+| 4 | Mature themes, highest precedence first | `M`/`m` two or more of sex, violence, self-harm; `S`/`s` sex, `V`/`v` violence, `H`/`h` self-harm, `C`/`c` crime, `G`/`g` gambling, `-` none, `?` no lyrics |
 
 Mature theme definitions:
+- **Sex** (`S`): sexual activity or innuendo. Romance, flirting, and kissing alone don't count.
 - **Violence** (`V`): harm to others, such as fighting, assault, murder, or war.
-- **Self-harm** (`h`): harm to oneself, such as suicide, self-injury, or wanting to die.
-- **Crime** (`c`): illegal acts other than violence and drug use, such as theft, robbery, or fraud.
-- **Gambling** (`g`): betting, casinos, or card games for money.
+- **Self-harm** (`H`): harm to oneself, such as suicide, self-injury, or wanting to die.
+- **Crime** (`C`): illegal acts other than violence and drug use, such as theft, robbery, or fraud.
+- **Gambling** (`G`): betting, casinos, or card games for money.
+
+Each theme is `implied` (suggested: innuendo, a euphemism, the aftermath) or `explicit` (named or described directly). Position 4 uses lowercase for implied and uppercase for explicit:
+- Two or more of sex, violence, and self-harm give `M` if any of them is explicit, or `m` if all are implied.
+- Otherwise the first theme present in the order sex, violence, self-harm, crime, gambling gives its letter. Strength never changes which theme wins: `c`/`C` appears only without sex, violence, or self-harm, and `g`/`G` only without those and crime.
+- Examples: implied violence + explicit self-harm is `M`; implied sex + implied violence + explicit crime is `m`; implied self-harm + explicit crime is `h`; explicit crime + implied gambling is `C`.
 
 Position 3 uses lowercase for a passing mention. It uses uppercase when the theme is pervasive, or when both substances appear.
 
@@ -139,7 +145,7 @@ Position 3 uses lowercase for a passing mention. It uses uppercase when the them
 - A step that has not run yet shows `?` in its position.
 - Without an Anthropic API key, the theme classification is skipped: positions 3 and 4 are `?` and the details have no substance or mature-theme words. Billboard and language still fill positions 1 and 2. Instrumental tracks still get `-` in positions 2-4, because no classification is needed.
 - A value set by hand in the review dialog replaces the automatic one, including a `?`.
-- Parse regex: `^[1-9?-][-CP?][-aAdD?][-MSVhcg?](?: |$)`
+- Parse regex: `^[1-9?-][-CP?][-aAdD?][-mMsSvVhHcCgG?](?: |$)`
 
 ### Details
 
@@ -154,7 +160,9 @@ One space-separated list, in the same order as the code positions. Every item is
 3. **Substances**: `drugs`/`DRUGS`, then `alcohol`/`ALCOHOL`.
    - Pervasive: all caps (`DRUGS`, `ALCOHOL`).
    - Passing: all lowercase (`drugs`, `alcohol`).
-4. **Mature themes** in precedence order: `Sex Violence Self-harm Crime Gambling`. Always capitalized, so they can't be mistaken for a passing mention.
+4. **Mature themes** in precedence order: `sex violence self-harm crime gambling`.
+   - Explicit: all caps (`SEX`, `SELF-HARM`).
+   - Implied: all lowercase (`sex`, `self-harm`).
 5. **`Unchecked`**, last, when a step failed: a lookup or Claude call that errored after its retries. The `?` in the code shows which position is affected. This tells a `?` that another **Analyze** may fix apart from a `?` that is expected: `NoLyrics`, no API key, or no Billboard data imported. Searching `Unchecked` finds these tracks.
 
 Masking: the word's first letter, uppercased, followed by `**` (`fucking` -> `F**`, `hell` -> `H**`). This merges variations of one word into a single entry. It also merges different words with the same first letter (`shit` and `slut` both become `S**`). The review dialog shows the actual words. Entries are deduplicated per track in order of first appearance. If a letter appears in both groups, it is listed once, in the profanity group. Masked words are the only generated text that contains `*`.
@@ -173,15 +181,15 @@ Masking: the word's first letter, uppercased, followed by `**` (`fucking` -> `F*
 
 ```
 3C-- 1987#3Hot 1987YE#24Hot H**
--PDM F** S** D** drugs ALCOHOL Sex Violence
+-PDM F** S** D** drugs ALCOHOL SEX violence
 7-a- 1994#7Country alcohol / Warmup opener
 2--- 1999#2R&B/Hip-Hop 1999#14Hot 1999YE#11R&B/Hip-Hop
 1??? 1965#1Hot 1965YE#5Hot NoLyrics
 -C?? H**
 2??? 1999#2Country Unchecked
 5--- 1969#5Hot Instrumental
---Dh DRUGS Self-harm
----c Crime
+--Dh DRUGS self-harm
+---C CRIME
 ----
 ---- / Warmup opener / ends cold
 ```
@@ -258,8 +266,8 @@ When none of these apply and no lyrics are found, the track stays `?`. Coverage 
 - `POST https://api.anthropic.com/v1/messages` via `web_service.post_url` with `x-api-key` and `anthropic-version` headers.
 - Use Claude's structured output (a JSON schema or a tool definition) so the answer can't come back as malformed JSON:
   - `alcohol`, `drugs`: `none`, `passing`, or `pervasive`
-  - `sexual`, `violence`, `self_harm`, `crime`, `gambling`: true or false
-  - A brief evidence string for each category.
+  - `sexual`, `violence`, `self_harm`, `crime`, `gambling`: `none`, `implied`, or `explicit`
+  - Up to three exact lyric quotes for each category, listed before its rating.
 - The prompt defines "passing" (a brief mention or single reference) vs. "pervasive" (a recurring or central theme), with examples.
 - The prompt uses the mature theme definitions from the Comment Format section. In particular, violence is harm to others and self-harm is harm to oneself. A song can have both, such as a murder-suicide.
 - On HTTP 429 or 529 (overloaded), wait for the `retry-after` time (or back off, doubling up to a minute) and retry. Other errors are retried once, then the track is marked incomplete.
@@ -355,6 +363,8 @@ picard-dj-advisory/             # the plugin; a git repo, since Picard 3 install
 6. **Billboard in Picard: done.** The Tools action and options-page button share a non-modal progress window. Downloads run sequentially through Picard's web service with per-request deadlines; year-end requests are spaced two seconds apart. A worker builds a temporary SQLite database, then the analyzer's connection is closed and the database is atomically replaced on the main thread. Incomplete year-end pages are skipped and reported, and cancellation or a failed required download leaves existing data untouched. `Analyzer.charts()` reopens the database on the next Analyze.
 7. **Auto-analyze on match.**
 8. **Backfill:** progress window, run confirmation, and runs on unmatched files in chunks.
+
+Theme levels (implied/explicit) and the one-row review layout were added after milestone 6; see `theme-levels-plan.md`.
 
 ## Decisions
 
