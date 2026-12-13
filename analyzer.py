@@ -14,13 +14,15 @@ Per track:
 
 from __future__ import annotations
 
+import math
 import sqlite3
 import time
 import weakref
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable
 
-from PyQt6 import QtCore
+from PyQt6 import QtCore, QtWidgets
 
 from picard.plugin3.api import File, Track
 
@@ -40,13 +42,27 @@ from .core.analysis import (
 )
 from .core.cache import Cache
 from .core.comment import LYRICS_FOUND, LYRICS_NONE, compile_junk_patterns, existing_note, is_generated
-from .core.jobs import JobQueue
+from .core.jobs import JobQueue, Run, needs_confirmation, needs_progress_window
 from .core.language import Detector
+from .core.progress import DEFAULT_TRACK_SECONDS, RunStats, confirmation_text, estimate_remaining, summary_text
 from .core.wordlists import WordLists
+from .ui.analysis_window import AnalysisWindow
 
 SOURCE_USER = "user"
 SOURCE_FILE = "file"
 SOURCE_LRCLIB = "lrclib"
+
+
+@dataclass
+class _RunProgress:
+    run: Run
+    stats: RunStats
+    has_key: bool
+    network: set[int] = field(default_factory=set)
+    network_timings: list[float] = field(default_factory=list)
+    local_timings: list[float] = field(default_factory=list)
+    recorded: bool = False
+    finished: bool = False
 
 
 def files_of(objs: Iterable) -> list:
@@ -139,6 +155,9 @@ class Analyzer(QtCore.QObject):
         self._rejected_key = ""  # an API key Claude refused this session
         self._told_no_charts = False
         self._busy = False
+        self._run_progress: dict[int, _RunProgress] = {}
+        self._run_windows: dict[int, AnalysisWindow] = {}
+        self._active_progress: _RunProgress | None = None
         self._detector: Detector | None = None
         self._junk = None
         self._charts: sqlite3.Connection | None = None
@@ -306,19 +325,172 @@ class Analyzer(QtCore.QObject):
         if self._busy:
             return
         for run in self.queue.ready_runs():
+            uncached = 0
+            network = set()
+            for file in run.items:
+                try:
+                    needs_lookup = self._needs_lookup(file)
+                    uncached += needs_lookup
+                    if needs_lookup:
+                        network.add(id(file))
+                except Exception:
+                    self.api.logger.exception("DJ Advisory: couldn't estimate lookup work for %r", file)
+                    uncached += 1
+                    network.add(id(file))
+            has_key = bool(settings.api_key(self.api))
+            if needs_confirmation(uncached) and not self._confirm_run(run, uncached, has_key):
+                self.queue.cancel(run)
+                continue
             self.queue.start(run)
+            progress = _RunProgress(run, RunStats(total=len(run.items)), has_key, network=network)
+            self._run_progress[run.id] = progress
+            if needs_progress_window(run) and uncached > 0:
+                self._open_run_window(progress)
         file = self.queue.next_item()
         if file is None:
             if any(not r.started for r in self.queue.runs):
-                self._schedule(500)  # an automatic run is still collecting matches
+                seconds = self.queue.seconds_until_ready()
+                self._schedule(math.ceil(seconds * 1000) if seconds is not None else 0)
             return
         self._busy = True
+        run = self.queue.run_of(file)
+        self._active_progress = self._run_progress.get(run.id) if run is not None else None
+        if self._active_progress is not None:
+            self._active_progress.recorded = False
+            window = self._run_windows.get(self._active_progress.run.id)
+            if window is not None:
+                window.set_current(self._track_label(file))
+                self._update_run_window(self._active_progress)
         started = time.monotonic()
         try:
             self._process(file, started)
-        except Exception:
+        except Exception as error:
             self.api.logger.exception("DJ Advisory: analysis failed for %r", file)
+            self._record_failure(file, str(error))
             self._done(file)
+
+    def _needs_lookup(self, file) -> bool:
+        """Whether this track will need a lyric or Claude network request."""
+        if file.state == File.State.REMOVED:
+            return False
+        info = track_info(file)
+        tid = self.track_id(file, info)
+        cached_lyrics = self.cache.get_lyrics(tid)
+        cached_themes = self.cache.get_themes(tid)
+        if id(file) in self._refetch:
+            if cached_lyrics is not None and cached_lyrics.source != SOURCE_USER:
+                cached_lyrics = None
+            cached_themes = None
+        overrides = self.cache.get_overrides(tid)
+        use_title = bool(self.api.plugin_config[settings.TITLE_INSTRUMENTAL])
+        instrumental = known_instrumental(info, overrides, use_title)
+        embedded_lyrics = info.embedded_lyrics.strip()
+        if (
+            cached_lyrics is None
+            and not instrumental
+            and not embedded_lyrics
+            and info.artist.strip()
+            and info.title.strip()
+        ):
+            return True
+        key = settings.api_key(self.api)
+        has_lyrics = bool(
+            embedded_lyrics
+            or (
+                cached_lyrics is not None
+                and cached_lyrics.status == LYRICS_FOUND
+                and cached_lyrics.text.strip()
+            )
+        )
+        return bool(
+            key
+            and key != self._rejected_key
+            and cached_themes is None
+            and has_lyrics
+            and not instrumental
+        )
+
+    def _confirm_run(self, run: Run, uncached: int, has_key: bool) -> bool:
+        message = QtWidgets.QMessageBox(self.api.tagger.window)
+        message.setIcon(QtWidgets.QMessageBox.Icon.Question)
+        message.setWindowTitle("Analyze tracks?")
+        message.setText(
+            confirmation_text(run.remaining, uncached, has_key, self.cache.average_timing(DEFAULT_TRACK_SECONDS))
+        )
+        analyze = message.addButton("Analyze", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+        cancel = message.addButton("Cancel", QtWidgets.QMessageBox.ButtonRole.RejectRole)
+        message.setDefaultButton(cancel)
+        message.exec()
+        return message.clickedButton() is analyze
+
+    def _open_run_window(self, progress: _RunProgress) -> None:
+        run = progress.run
+        window = AnalysisWindow(len(run.items), self.api.tagger.window)
+        window.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose, True)
+        window.cancel_requested.connect(lambda run=run: self._cancel_run(run))
+        window.destroyed.connect(lambda _obj=None, run_id=run.id: self._run_windows.pop(run_id, None))
+        self._run_windows[run.id] = window
+        self._update_run_window(progress)
+        window.show()
+        window.raise_()
+
+    def _cancel_run(self, run: Run) -> None:
+        progress = self._run_progress.get(run.id)
+        if progress is None or progress.finished:
+            return
+        self.queue.cancel(run)
+        active = self.queue.active
+        if not any(item is active for item in run.items):
+            self._finish_run(progress)
+        self._schedule()
+
+    def _finish_run(self, progress: _RunProgress) -> None:
+        if progress.finished:
+            return
+        progress.finished = True
+        window = self._run_windows.get(progress.run.id)
+        if window is not None:
+            window.finish(summary_text(progress.stats, progress.run.cancelled, progress.has_key))
+        self._run_progress.pop(progress.run.id, None)
+
+    def _on_wait(self, run_id: int, seconds: float) -> None:
+        window = self._run_windows.get(run_id)
+        if window is not None:
+            window.show_wait(seconds)
+
+    def _update_run_window(self, progress: _RunProgress) -> None:
+        window = self._run_windows.get(progress.run.id)
+        if window is None:
+            return
+        remaining = [item for item in progress.run.items if item not in progress.run.done]
+        network_left = sum(id(item) in progress.network for item in remaining)
+        local_left = len(remaining) - network_left
+        window.update_progress(
+            progress.stats,
+            estimate_remaining(
+                network_left,
+                local_left,
+                progress.network_timings,
+                progress.local_timings,
+                self.cache.average_timing(DEFAULT_TRACK_SECONDS),
+            ),
+        )
+
+    def _record_failure(self, file, problem: str) -> None:
+        progress = self._active_progress
+        if progress is None or progress.recorded:
+            return
+        label = self._track_label(file)
+        progress.stats.record("Incomplete", False, label, problem or "Analysis failed; see Picard log")
+        progress.recorded = True
+
+    @staticmethod
+    def _track_label(file) -> str:
+        try:
+            info = track_info(file)
+            return f"{info.artist} – {info.title}".strip(" –") or str(file)
+        except Exception:
+            return str(file)
 
     def _process(self, file, started: float) -> None:
         if file.state == File.State.REMOVED:
@@ -417,7 +589,18 @@ class Analyzer(QtCore.QObject):
                 self.api.logger.exception("DJ Advisory: analysis failed for %r", file)
                 self._done(file)
 
-        themes_lookup.classify(self.api, key, model, info.artist, info.title, text, on_themes, self)
+        run_id = self._active_progress.run.id if self._active_progress is not None else -1
+        themes_lookup.classify(
+            self.api,
+            key,
+            model,
+            info.artist,
+            info.title,
+            text,
+            on_themes,
+            self,
+            on_wait=lambda seconds, run_id=run_id: self._on_wait(run_id, seconds),
+        )
 
     def _themes_job(self, file):
         """(api key, info, lyrics, track id) when the track needs a Claude call, else None."""
@@ -442,6 +625,7 @@ class Analyzer(QtCore.QObject):
     def _finish_track(self, file, started: float, looked_up: bool) -> None:
         if file.state != File.State.REMOVED:
             result = self.evaluate(file)
+            elapsed = time.monotonic() - started
             if result.dropped_junk:
                 self.api.logger.info("DJ Advisory: dropped junk comment on %r: %s", file, result.dropped_junk)
             self.api.logger.debug(
@@ -453,12 +637,53 @@ class Analyzer(QtCore.QObject):
                 time.monotonic() - started,
             )
             apply_comment(file, result.comment)
+            progress = self._active_progress
             if looked_up:
-                self.cache.record_timing(time.monotonic() - started)
+                self.cache.record_timing(elapsed)
+                if progress is not None:
+                    progress.network_timings.append(max(0.0, elapsed))
+            elif progress is not None:
+                progress.local_timings.append(max(0.0, elapsed))
             self.file_analyzed.emit(file)
+            self._record_evaluation(file, result)
         self._done(file)
 
     def _done(self, file) -> None:
+        active_progress = self._active_progress
+        if active_progress is not None and not active_progress.recorded:
+            if file.state == File.State.REMOVED:
+                active_progress.stats.record_removed()
+                active_progress.recorded = True
+            else:
+                self._record_failure(file, "Analysis failed; see Picard log")
         self._busy = False
-        self.queue.finish(file)
+        finished = self.queue.finish(file)
+        if active_progress is not None:
+            self._update_run_window(active_progress)
+        self._active_progress = None
+        for run in finished:
+            progress = self._run_progress.get(run.id)
+            if progress is not None:
+                self._finish_run(progress)
+        if active_progress is not None and active_progress.run.cancelled:
+            self._finish_run(active_progress)
         self._schedule()
+
+    def _record_evaluation(self, file, result: Evaluation) -> None:
+        progress = self._active_progress
+        if progress is None or progress.recorded:
+            return
+        no_key_themes = (
+            not progress.has_key
+            and result.findings.lyrics == LYRICS_FOUND
+            and not result.instrumental
+            and result.auto_themes is None
+        )
+        progress.stats.record(
+            result.status,
+            result.findings.lyrics == LYRICS_NONE,
+            self._track_label(file),
+            result.problem,
+            themes_skipped=no_key_themes,
+        )
+        progress.recorded = True

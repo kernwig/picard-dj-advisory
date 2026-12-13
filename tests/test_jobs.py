@@ -45,6 +45,21 @@ def test_automatic_matches_group_into_one_run():
     assert r3 is not r1
 
 
+def test_seconds_until_ready_tracks_automatic_grouping_window():
+    clock = Clock()
+    q = JobQueue(clock=clock, group_window=2.0)
+    run = q.submit(["track"], automatic=True)
+
+    assert q.seconds_until_ready() == 2.0
+    clock.now += 0.75
+    assert q.seconds_until_ready() == 1.25
+    clock.now += 1.25
+    assert q.seconds_until_ready() == 0.0
+    assert q.ready_runs() == [run]
+    q.start(run)
+    assert q.seconds_until_ready() is None
+
+
 def test_manual_submissions_are_separate_runs():
     q = JobQueue(clock=Clock())
     assert q.submit(["a"]) is not q.submit(["b"])
@@ -81,11 +96,37 @@ def test_cancel_drops_the_run_but_active_track_can_finish():
     assert q.submit(["b"]) is not None
 
 
+def test_run_of_returns_the_run_while_item_is_pending_or_active():
+    q = JobQueue(clock=Clock())
+    run = q.submit(["a", "b"])
+    assert q.run_of("a") is run
+    q.start(run)
+    assert q.next_item() == "a"
+    assert q.run_of("a") is run
+    q.finish("a")
+    assert q.run_of("a") is None
+    assert q.run_of("b") is run
+
+
+def test_cancelled_active_item_is_not_queued_again_before_it_finishes():
+    q = JobQueue(clock=Clock())
+    cancelled = q.submit(["a", "b"])
+    q.start(cancelled)
+    assert q.next_item() == "a"
+    q.cancel(cancelled)
+
+    resumed = q.submit(["a", "b"])
+    assert resumed.items == ["b"]
+    assert q.finish("a") == []
+    q.start(resumed)
+    assert q.next_item() == "b"
+
+
 def test_thresholds():
     q = JobQueue(clock=Clock())
-    small = q.submit([f"s{i}" for i in range(10)])
-    big = q.submit([f"b{i}" for i in range(11)])
-    assert not needs_progress_window(small)
-    assert needs_progress_window(big)
+    one = q.submit(["one"])
+    two = q.submit(["two-a", "two-b"])
+    assert not needs_progress_window(one)
+    assert needs_progress_window(two)
     assert not needs_confirmation(22)
     assert needs_confirmation(23)

@@ -1,4 +1,8 @@
+import importlib
 import json
+import sys
+import types
+from pathlib import Path
 
 import pytest
 
@@ -6,6 +10,11 @@ from core import analysis as an
 from core import themes
 from core.cache import Lyrics
 from core.language import Detector
+
+_plugin_test_package = types.ModuleType("_plugin_test")
+_plugin_test_package.__path__ = [str(Path(__file__).resolve().parents[1])]
+sys.modules.setdefault("_plugin_test", _plugin_test_package)
+themes_api = importlib.import_module("_plugin_test.themes")
 
 
 def _answer(**over):
@@ -132,6 +141,32 @@ def test_error_message():
     assert themes.error_message(500, b"<html>") == "Claude returned HTTP 500"
     assert themes.error_message(0, b"") == "network error"
     assert themes.is_retryable_wait(429) and themes.is_retryable_wait(529) and not themes.is_retryable_wait(500)
+
+
+@pytest.mark.parametrize("status", [429, 529])
+def test_rate_limit_wait_is_reported(status):
+    class Logger:
+        def info(self, *_args):
+            pass
+
+    class Api:
+        logger = Logger()
+
+    class Reply:
+        def attribute(self, _attribute):
+            return status
+
+        def rawHeader(self, _name):
+            return b"7"
+
+    waits = []
+    request = themes_api._Request(
+        Api(), "key", {}, lambda _doc: None, lambda _error: None, "test", on_wait=waits.append
+    )
+    request.attempt = 1
+    request._on_reply(1, None, Reply(), "rate limited")
+
+    assert waits == [7.0]
 
 
 def test_evaluate_uses_classification_and_quotes():

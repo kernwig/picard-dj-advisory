@@ -95,7 +95,7 @@ flowchart TD
 ```
 
 Notes:
-- Analysis starts when files are matched to tracks. Files matched together, such as a whole album after Lookup CD, are grouped into one run. A run of more than 10 tracks shows the progress window, and one of more than 22 uncached tracks also asks for confirmation, as for any other run.
+- Analysis starts when files are matched to tracks. Files matched together, such as a whole album after Lookup CD, are grouped into one run. A run of more than one track shows the progress window, and one of more than 22 uncached tracks also asks for confirmation, as for any other run.
 - The comment appears as each track finishes.
 - If the user corrects the artist or title after matching, the earlier lyrics lookup may be wrong. **Re-analyze** fetches lyrics again using the corrected tags. Billboard matching follows the corrected tags on any **Analyze**.
 - The auto-run can be turned off in the options. Then the user runs **Analyze** on the album.
@@ -242,7 +242,7 @@ Overrides live in the cache, keyed to the recording, so they apply again on the 
 
 ## Progress Window
 
-Shown for any run of more than 10 tracks (a starting value, to be tuned), including automatic runs after a match. Smaller runs show progress only through the Advisory column filling in.
+Shown for a multi-track run with uncached work, including automatic runs after a match. Fully cached runs skip it. A single-track run shows progress only through the Advisory column filling in.
 
 ```
 ┌─ DJ Advisory: Analyzing ─────────────────────────────┐
@@ -255,7 +255,9 @@ Shown for any run of more than 10 tracks (a starting value, to be tuned), includ
 ```
 
 - Not modal: the user can keep working in Picard.
+- The window opens immediately when a multi-track run has uncached work; fully cached runs skip it.
 - **Cancel** stops after the current track. Finished tracks keep their results.
+- Closing the window during a run is the same as **Cancel**.
 - While Claude is asking the plugin to slow down (rate limits), the window says "Waiting for Claude rate limit" with the remaining wait.
 - When the run ends, the window shows a summary and lists the incomplete tracks with their reasons. If themes were skipped for lack of an API key, the summary says so once instead of listing every track.
 - Saving during a run is allowed. Tracks that finish after the save show as modified in Picard again and need another Save.
@@ -276,7 +278,7 @@ Before any run of more than 22 uncached tracks (a starting value, to be tuned), 
 └──────────────────────────────────────────────────────────────┘
 ```
 
-**Time estimates** use the average time per track, measured during the current run and saved from earlier runs. Before any run has been measured, the plugin assumes 5 seconds per track. That starting figure is a guess, to be replaced with real timings. Without an API key, the dialog says "lyric lookups" only and adds: "Themes will be skipped (no API key)."
+**Time estimates** use separate averages for network-bound and local tracks, measured during the current run. Network timings are saved for later runs; local work defaults to zero until measured. Before any network timing exists, the estimate uses 3.5 seconds per network track. A full re-analysis of 17 tracks took 58 seconds (about 3.4 seconds per track). Without an API key, the dialog says "lyric lookups" only and adds: "Themes will be skipped (no API key)."
 
 ## Backfill Workflow (existing library, once)
 
@@ -360,6 +362,6 @@ The "Other Claude error" and "LRCLIB unreachable" rows also add `Unchecked` at t
 ## Resolved UI Questions
 
 1. **Auto-run:** on by default for a fresh install.
-2. **Run thresholds:** the progress window for runs of more than 10 tracks, and a confirmation for runs of more than 22 uncached tracks. Both apply to every run, including automatic ones, and will be tuned once real timings are known.
+2. **Run thresholds:** the progress window for runs of more than one track, and a confirmation for runs of more than 22 uncached tracks. Both apply to every run, including automatic ones.
 3. **Missed Billboard matches:** no search feature. A missed chart entry is typed by hand into the comment. Text typed after ` / ` survives re-runs. Text typed in the generated part, before ` / `, is replaced on the next Analyze or Re-analyze, so manual chart entries belong after the separator, e.g. `---- / 1972#4Country`.
 4. **Cancel in the review dialog:** keeps comments in Picard unchanged. Cache changes made in the dialog stay.

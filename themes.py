@@ -46,13 +46,16 @@ def _retry_after(reply) -> float | None:
 class _Request(QtCore.QObject):
     """One POST to the Messages API, with waits and retries."""
 
-    def __init__(self, api, api_key: str, body: dict, on_document, on_error, logger_note: str, parent=None):
+    def __init__(
+        self, api, api_key: str, body: dict, on_document, on_error, logger_note: str, parent=None, on_wait=None
+    ):
         super().__init__(parent)
         self.api = api
         self.api_key = api_key
         self.data = json.dumps(body)
         self.on_document = on_document
         self.on_error = on_error
+        self.on_wait = on_wait
         self.note = logger_note
         self.attempt = 0
         self.waits = 0
@@ -99,6 +102,8 @@ class _Request(QtCore.QObject):
             self.api.logger.info(
                 "DJ Advisory: Claude asked to slow down (HTTP %d) for %s; waiting %.0f s", status, self.note, wait
             )
+            if self.on_wait is not None:
+                self.on_wait(wait)
             QtCore.QTimer.singleShot(int(wait * 1000), self._resend)
             return
         message = core.error_message(status, document)
@@ -129,7 +134,17 @@ class _Request(QtCore.QObject):
         self.deleteLater()
 
 
-def classify(api, api_key: str, model: str, artist: str, title: str, lyrics: str, callback: Callback, parent=None):
+def classify(
+    api,
+    api_key: str,
+    model: str,
+    artist: str,
+    title: str,
+    lyrics: str,
+    callback: Callback,
+    parent=None,
+    on_wait: Callable[[float], None] | None = None,
+):
     """Classify one song's lyrics. Calls back on Picard's main thread."""
 
     def on_document(document):
@@ -141,7 +156,16 @@ def classify(api, api_key: str, model: str, artist: str, title: str, lyrics: str
         callback(result, "")
 
     body = core.request_body(model, artist, title, lyrics)
-    _Request(api, api_key, body, on_document, lambda msg: callback(None, msg), f"{artist} - {title}", parent).send()
+    _Request(
+        api,
+        api_key,
+        body,
+        on_document,
+        lambda msg: callback(None, msg),
+        f"{artist} - {title}",
+        parent,
+        on_wait,
+    ).send()
 
 
 def test_connection(api, api_key: str, model: str, callback: Callable[[bool, str], None], parent=None) -> None:

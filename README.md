@@ -2,7 +2,7 @@
 
 A plugin for [MusicBrainz Picard 3](https://picard.musicbrainz.org/) that checks each song's lyrics and Billboard chart history, then writes a short code and summary into the Comment tag. A DJ can see at a glance whether a track was a hit and whether it has cursing, profanity, or adult themes. It works with any player that shows ID3 comments; it is tested with [Mixxx](https://mixxx.org/).
 
-**Status:** in development. Analyze, Re-analyze, Review..., and Mark as Instrumental work, with lyrics from the file or LRCLIB, cursing and profanity detection, and theme classification with Claude. Billboard data can be imported from the Tools menu or options page; automatic analysis on match and the backfill progress window are not built yet.
+**Status:** in development. Analyze, Re-analyze, Review..., and Mark as Instrumental work, with lyrics from the file or LRCLIB, cursing and profanity detection, and theme classification with Claude. Billboard data can be imported from the Tools menu or options page. Automatic analysis on match, multi-track progress, and large-run confirmation are implemented. Backfill works on unmatched files; add them in batches of a few hundred.
 
 ## Example
 
@@ -127,7 +127,6 @@ Lyrics lookups go to LRCLIB about one per second, so an album takes a minute or 
 | [docs/plan.md](docs/plan.md) | Project plan: comment format, components, Picard settings, milestones, decisions |
 | [docs/ui-design.md](docs/ui-design.md) | Menus, review dialog, progress window, options page, and workflows |
 | [docs/research/billboard-data.md](docs/research/billboard-data.md) | Phase 0 research on Billboard data sources and coverage |
-| [docs/plan-v1.md](docs/plan-v1.md) | The original plan, kept for reference |
 
 ## Development
 

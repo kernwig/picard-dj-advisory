@@ -2,7 +2,7 @@
 
 DJ Advisory is a Picard plugin that checks each song's lyrics and Billboard chart history, then writes a short code and summary into the Comment tag. It works with any player that shows ID3 comments.
 
-The UI and workflows are designed in `ui-design.md`. The original agent-written plan is kept in `plan-v1.md`.
+The UI and workflows are designed in `ui-design.md`. These two files are the canonical project plan and design; implementation decisions and milestone status are maintained here.
 
 ## Objective
 
@@ -53,7 +53,7 @@ Discogs and Beatport are not needed.
   - No `anthropic` SDK: call the Messages API over HTTPS with `web_service.post_url`.
   - No `rapidfuzz`: use `difflib` for fuzzy matching, only on a short list of candidates (see Billboard).
 - **Main thread.** Plugin callbacks run on Picard's user-interface thread. Slow local work would freeze the window during long runs. Measured in milestone 2: chart matching takes under 2 ms per track, so only the Billboard import (about 2 seconds of parsing) needs to run off the main thread. Found in milestone 3: Picard's background-task helper (`picard.util.thread.run_task`) exists in 3.0.5 but is not part of the plugin API. The plugin uses Qt's own `QThreadPool` instead, which is public and stable, and hands results back to the main thread with a Qt signal. Picard's web service calls stay on the main thread, as Picard requires.
-- **Run time.** Picard's web service spaces out requests to the same host, by default at least 1 second apart. Each track's analysis probably takes longer than that anyway. Actual speed is unknown until it runs; the user will report timings, and the time estimates will be tuned from them.
+- **Run time.** No additional per-track delay is imposed beyond Picard's scheduling and API rate-limit responses. A full re-analysis of 17 tracks took 58 seconds (about 3.4 seconds per track). Estimates use measured network timings, falling back to 3.5 seconds per network track; cached and local checks start at zero.
 - **Claude rate limits.** Anthropic limits requests per minute by account tier. Long runs will get "too many requests" (HTTP 429) responses. The plugin waits for the time the response asks for, then retries, instead of failing the track.
 - **API key storage.** `plugin_config` is stored in Picard's config file in the user profile, in plain text. The plugin reads the `ANTHROPIC_API_KEY` environment variable first and only falls back to the options page. The key is never written to the log.
 - **New API.** The v3 plugin API shipped in October 2026, so expect small changes between Picard releases. The plugin is built and tested against **Picard 3.0.5**; the README states the tested version.
@@ -117,15 +117,15 @@ So word-list edits and new Billboard data take effect on the next **Analyze** wi
 
 Mature theme definitions:
 - **Sex** (`S`): sexual activity or innuendo. Romance, flirting, and kissing alone don't count.
-- **Violence** (`V`): harm to others, such as fighting, assault, murder, or war.
+- **Violence** (`V`): actual or suggested harm to others, such as fighting, assault, or murder. Merely mentioning military service, soldiers, a tour of duty, veterans, police, or weapons does not count unless the lyric suggests someone is hurt or killed.
 - **Self-harm** (`H`): harm to oneself, such as suicide, self-injury, or wanting to die.
 - **Crime** (`C`): illegal acts other than violence and drug use, such as theft, robbery, or fraud.
 - **Gambling** (`G`): betting, casinos, or card games for money.
 
 Each theme is `implied` (suggested: innuendo, a euphemism, the aftermath) or `explicit` (named or described directly). Position 4 uses lowercase for implied and uppercase for explicit:
-- Two or more of sex, violence, and self-harm give `M` if any of them is explicit, or `m` if all are implied.
-- Otherwise the first theme present in the order sex, violence, self-harm, crime, gambling gives its letter. Strength never changes which theme wins: `c`/`C` appears only without sex, violence, or self-harm, and `g`/`G` only without those and crime.
-- Examples: implied violence + explicit self-harm is `M`; implied sex + implied violence + explicit crime is `m`; implied self-harm + explicit crime is `h`; explicit crime + implied gambling is `C`.
+- Two or more of sex, violence, and self-harm give `M` if any is explicit, or `m` if all are implied. Exactly one of them uses its own letter and case.
+- Crime (`c`/`C`) is used only when none of sex, violence, or self-harm is present. Gambling (`g`/`G`) is used only when none of those and no crime is present.
+- Examples: implied violence + explicit self-harm is `M`; implied sex + implied violence is `m`; implied sex + implied violence + explicit crime is `m`; implied self-harm + explicit crime is `h`; explicit crime + implied gambling is `C`.
 
 Position 3 uses lowercase for a passing mention. It uses uppercase when the theme is pervasive, or when both substances appear.
 
@@ -161,8 +161,8 @@ One space-separated list, in the same order as the code positions. Every item is
    - Pervasive: all caps (`DRUGS`, `ALCOHOL`).
    - Passing: all lowercase (`drugs`, `alcohol`).
 4. **Mature themes** in precedence order: `sex violence self-harm crime gambling`.
-   - Explicit: all caps (`SEX`, `SELF-HARM`).
-   - Implied: all lowercase (`sex`, `self-harm`).
+   - Explicit: all caps (`SEX`, `SELF-HARM`, `CRIME`).
+   - Implied: all lowercase (`sex`, `self-harm`, `crime`).
 5. **`Unchecked`**, last, when a step failed: a lookup or Claude call that errored after its retries. The `?` in the code shows which position is affected. This tells a `?` that another **Analyze** may fix apart from a `?` that is expected: `NoLyrics`, no API key, or no Billboard data imported. Searching `Unchecked` finds these tracks.
 
 Masking: the word's first letter, uppercased, followed by `**` (`fucking` -> `F**`, `hell` -> `H**`). This merges variations of one word into a single entry. It also merges different words with the same first letter (`shit` and `slut` both become `S**`). The review dialog shows the actual words. Entries are deduplicated per track in order of first appearance. If a letter appears in both groups, it is listed once, in the profanity group. Masked words are the only generated text that contains `*`.
@@ -215,7 +215,7 @@ Masking: the word's first letter, uppercased, followed by `**` (`fucking` -> `F*
 
 - SQLite file `cache.db` in the plugin's data folder: `dj-advisory` inside Picard's own data folder (`QStandardPaths.AppDataLocation`, next to Picard's `plugins3` folder). The plugin directory is read-only to Picard, so nothing is written there.
 - Tables: lyrics (including "not found", "instrumental", and lyrics entered by hand), themes, overrides (from the review dialog, including Billboard exclusions and the manual instrumental flag), and run timings for time estimates.
-- **Keys:** the MusicBrainz recording ID when known, otherwise normalized artist + title + duration. On lookup, durations within 2 seconds count as the same track (rounding would split durations that straddle a boundary, such as 180.9 and 181.1 seconds). When a file gains a recording ID (it gets matched), its entries under the fallback key are moved to the recording ID, so hand-entered lyrics and overrides are kept.
+- **Keys:** the MusicBrainz recording ID when known, otherwise normalized artist + title + duration. On lookup, durations within 2 seconds count as the same track (rounding would split durations that straddle a boundary, such as 180.9 and 181.1 seconds). When a file gains a recording ID (it gets matched), its fallback entry is reused if there is no entry for that recording ID, so hand-entered lyrics and overrides are kept. An existing recording-ID entry remains authoritative.
 
 ### Lyrics (`lyrics.py`)
 
@@ -267,9 +267,20 @@ When none of these apply and no lyrics are found, the track stays `?`. Coverage 
 - Use Claude's structured output (a JSON schema or a tool definition) so the answer can't come back as malformed JSON:
   - `alcohol`, `drugs`: `none`, `passing`, or `pervasive`
   - `sexual`, `violence`, `self_harm`, `crime`, `gambling`: `none`, `implied`, or `explicit`
-  - Up to three exact lyric quotes for each category, listed before its rating.
+  - Up to three exact lyric quotes for each category, listed before its level.
 - The prompt defines "passing" (a brief mention or single reference) vs. "pervasive" (a recurring or central theme), with examples.
-- The prompt uses the mature theme definitions from the Comment Format section. In particular, violence is harm to others and self-harm is harm to oneself. A song can have both, such as a murder-suicide.
+- Each category returns `quotes` first, then `level`. For mature themes, `level` is `none`, `implied`, or `explicit`; implied includes suggestion, innuendo, aftermath, or a non-graphic reference, while explicit means a graphic or direct description.
+- The prompt uses the mature theme definitions from the Comment Format section. In particular, violence is harm to others and self-harm is harm to oneself. A song can have both, such as a murder-suicide. Romance, flirting, kissing, or attraction alone is `none` for sex.
+- Prompt examples:
+
+  | Theme | Implied | Explicit |
+  |---|---|---|
+  | Sex | “take me to your bedroom and lock the door” | “jacking off” |
+  | Violence | “he won't be coming home tonight” | “I put two in his chest” |
+  | Self-harm | “I just want to disappear for good” | “razor on my wrist again” |
+  | Crime | “we hit a lick last night” | “we robbed the store at gunpoint” |
+  | Gambling | “letting it ride on red” | “lost the rent money at the casino” |
+- Mature-theme overrides are stored separately per theme (`theme_sex`, `theme_violence`, `theme_self_harm`, `theme_crime`, `theme_gambling`); setting a theme to `none` removes it from the generated comment. Reset to automatic clears the overrides. Old boolean-valued theme cache entries are not converted; delete the cache after upgrading from that format.
 - On HTTP 429 or 529 (overloaded), wait for the `retry-after` time (or back off, doubling up to a minute) and retry. Other errors are retried once, then the track is marked incomplete.
 - Picard's network timeout (30 seconds by default) applies to Claude calls too.
 - The model ID is a setting, prefilled with Claude Haiku 5.5 (`claude-haiku-5-5`); a blank setting falls back to it. Confirm pricing, structured-output support, and supported parameters when implementing.
@@ -277,14 +288,16 @@ When none of these apply and no lyrics are found, the track stays `?`. Coverage 
 ### Comment (`core/comment.py`)
 
 - Pure functions to build the comment and to split an existing one into code, details, and existing text. No Picard imports, so they are unit-testable outside Picard.
-- Sets the file's `comment` in Picard's memory and refreshes the item, so Picard shows the change in the metadata view and writes it on Save. Milestone 1 checks whether a matched track's row (and the Advisory column) reads the file's comment or the track's; if the track's, set both.
+- Sets the file's `comment` in Picard's memory and refreshes the item, so Picard shows the change in the metadata view and writes it on Save. Milestone 1's matched and unmatched list, Advisory-column, and tag-save checks are complete.
 - Removes other comments with an empty description in other languages, so only the `eng` frame remains. Comments with a description (such as iTunes' `iTunNORM`) are left alone. Confirm Picard's tag names for these during implementation.
 
 ### UI (`ui/`)
 
 Designed in `ui-design.md`:
 - `review_dialog.py`: lyrics with highlighted words, findings with overrides and evidence, Billboard matches, your note, and a live comment preview.
-- `progress_window.py`: progress, cancel, and a summary for runs of more than 10 tracks, plus the confirmation before runs of more than 22 uncached tracks.
+- `analysis_window.py`: progress, cancel, and a summary for runs of more than 1 track; confirmation is shown before runs of more than 22 uncached tracks.
+- `progress_window.py`: progress for Billboard data imports.
+- `core/progress.py`: run statistics, time estimates, confirmation copy, and summaries.
 
 ### Options page (`options_page.py`)
 
@@ -297,7 +310,7 @@ The step-by-step setup, with each setting's options page and label as they appea
 ## Safety
 
 - Nothing is written until Save. Picard shows old and new values for review first, and **Use Original Value** in the metadata view reverts a change before saving. After Save there is no undo.
-- Saving rewrites the file's whole tag, not just the comment: Picard saves ID3v2.4, writes ID3v1 by default, and updates the file's modified date ("Preserve timestamps" is off by default). Other tags keep their values. Milestone 1 confirms this by comparing a file's tags before and after a save.
+- Saving rewrites the file's whole tag, not just the comment: Picard saves ID3v2.4, writes ID3v1 by default, and updates the file's modified date ("Preserve timestamps" is off by default). Other tags keep their values. Milestone 1's before-and-after tag comparison is complete.
 - The backfill never matches files to MusicBrainz, so tag values other than the comment stay the same.
 - Back up the music library before the backfill. The plugin has no backup or restore feature.
 
@@ -309,7 +322,6 @@ picard-dj-advisory/             # the plugin; a git repo, since Picard 3 install
 ├── LICENSE                     # GPL-3.0
 ├── docs/
 │   ├── plan.md
-│   ├── plan-v1.md
 │   ├── ui-design.md
 │   └── research/
 │       └── billboard-data.md   # Phase 0 findings
@@ -332,9 +344,11 @@ picard-dj-advisory/             # the plugin; a git repo, since Picard 3 install
 │   ├── wordlists.py            # default word lists and the user's edited copies
 │   ├── chartdb.py              # parse chart data, build the SQLite chart database, match tracks
 │   ├── cache.py                # lyrics, themes, overrides, and timings in SQLite
-│   └── jobs.py                 # the analysis queue: grouping, holds, thresholds
+│   ├── jobs.py                 # the analysis queue: grouping, holds, thresholds
+│   └── progress.py             # run statistics, estimates, confirmations, summaries
 ├── ui/
 │   ├── review_dialog.py
+│   ├── analysis_window.py
 │   └── progress_window.py
 ├── data/
 │   ├── cursing_words.txt       # defaults; user edits go to the data folder
@@ -348,23 +362,16 @@ picard-dj-advisory/             # the plugin; a git repo, since Picard 3 install
 ## Milestones
 
 0. **Phase 0, Billboard data research: done.** Findings are in `research/billboard-data.md`. Decisions: use the weekly Hot 100, the year-end Hot 100, and the six genre charts whose data ends in 2018. The secondary Hot 100 source is documented there; if the primary source stops working, the plugin will be updated to use it.
-1. **Environment checks, no plugin code yet.** Split across the three computers:
-   - **Developer Mac (Picard and ripped MP3s), on copies of the MP3s:**
-     - Type a test comment in Picard and save.
-     - Compare one file's tags before and after a Picard save (e.g. with a mutagen script) to see exactly what changes.
-     - Add the Advisory custom column and check that it shows the comment on both matched tracks and unmatched files. Check that Picard's list filter can search the comment.
-     - Install the milestone 3 plugin skeleton once it exists, to learn the install and update loop. No separate test plugin is needed.
-   - **Mixxx Mac:** copy over the saved test files. Confirm Mixxx shows the comment after **Import Metadata from File Tags**, search finds it regardless of case, and Mixxx doesn't write it back.
-   - **End user's Windows PC (can wait until a test build exists):** install Picard 3, rip one CD as MP3 with Windows Media Player Legacy, then Lookup CD, review, and Save. Then repeat the plugin install loop on Windows.
+1. **Environment checks: done.** The user confirmed the Picard tag-save comparison, Advisory column and filter checks, Mixxx metadata-import checks, and Windows install/workflow checks are complete.
 2. **Pure logic: done.** `core/` has comment building and parsing, word detection, normalization, and the chart database (parsers, builder, matching), with tests. The examples in this plan's Comment Format section are reproduced exactly by a test. Matching was checked against the full chart data; results are in `research/billboard-data.md`.
 3. **Plugin skeleton: done.** `MANIFEST.toml`, `__init__.py`, `settings.py`, `paths.py`, `options_page.py`, and in `core/` the cache, job queue, and word-list copies, with tests. Loading through Picard 3.0.5's own plugin loader and building the options page were checked offscreen. At the end of this milestone its menu showed only **Tools > DJ Advisory > Open Data Folder**. Background work uses Qt's `QThreadPool` (see Constraints).
-4. **Comment pipeline in Picard: done.** `lyrics.py` (LRCLIB `/api/get`, then `/api/search`, with its own deadline because Picard drops timed-out requests without calling back), `analyzer.py` (the Qt driver for the job queue; sets the comment on the file and its track), `core/analysis.py` (findings, overrides, status), `core/lrclib.py` (request parameters and choosing a search result), the four context-menu actions, and `ui/review_dialog.py`. Checked offscreen through Picard 3.0.5's plugin loader against the real LRCLIB API and the real chart data. Billboard matching already runs during Analyze when `charts.db` exists. Not yet: backfill progress and run confirmation (milestone 8), and re-classifying themes after lyrics are edited (milestone 5).
+4. **Comment pipeline in Picard: done.** `lyrics.py` (LRCLIB `/api/get`, then `/api/search`, with its own deadline because Picard drops timed-out requests without calling back), `analyzer.py` (the Qt driver for the job queue; sets the comment on the file and its track), `core/analysis.py` (findings, overrides, status), `core/lrclib.py` (request parameters and choosing a search result), the four context-menu actions, and `ui/review_dialog.py`. Checked offscreen through Picard 3.0.5's plugin loader against the real LRCLIB API and the real chart data. Billboard matching already runs during Analyze when `charts.db` exists. Re-classifying themes after lyrics are edited remains (milestone 5).
 5. **Themes: done.** `themes.py` and `core/themes.py`. Checked against Anthropic's docs in November 2026: Claude Haiku 5.5 costs $0.10 / $0.50 per million input / output tokens (prompts under 100,000 tokens), cache reads $0.01; it takes no `temperature`, defaults to adaptive thinking at medium effort, and caches prompts of 512 tokens or more. The request uses structured output (`output_config.format` with a JSON schema), `output_config.effort: "low"`, and prompt caching on the system prompt (about 850 tokens). Enum values are compared ignoring case, as the docs advise. Waits and retries follow the Themes section; after Claude rejects the API key, the rest of the session's tracks skip the call. The review dialog shows Claude's evidence, editing lyrics re-classifies the track, and the options page has **Test connection**. Checked offscreen with scripted Claude replies (success, 429, 529, 500, a dropped request, 401); the real API was only checked for its 401 reply, because no key was available.
 6. **Billboard in Picard: done.** The Tools action and options-page button share a non-modal progress window. Downloads run sequentially through Picard's web service with per-request deadlines; year-end requests are spaced two seconds apart. A worker builds a temporary SQLite database, then the analyzer's connection is closed and the database is atomically replaced on the main thread. Incomplete year-end pages are skipped and reported, and cancellation or a failed required download leaves existing data untouched. `Analyzer.charts()` reopens the database on the next Analyze.
-7. **Auto-analyze on match.**
-8. **Backfill:** progress window, run confirmation, and runs on unmatched files in chunks.
+7. **Auto-analyze on match: implementation done.** The post-addition hook submits each newly matched file when the option is enabled. Automatic matches are grouped into one run, already queued tracks are skipped, and cache fallback entries preserve hand-entered lyrics and overrides when a recording ID is added. Picard end-to-end verification remains.
+8. **Backfill and run progress: implementation done.** Runs of more than one track show progress, current track, counts, time remaining, rate-limit waits, and a final summary; runs with more than 22 uncached tracks require confirmation. This applies to automatic and manual runs. Unmatched files use the cache's artist/title/duration fallback key and work in batches; add a few hundred at a time as described in `ui-design.md`. Picard end-to-end verification remains.
 
-Theme levels (implied/explicit) and the one-row review layout were added after milestone 6; see `theme-levels-plan.md`.
+Theme levels (implied/explicit) and the compact review layout are specified in the Comment Format, Themes, and UI sections above; there is no separate theme-level plan.
 
 ## Decisions
 
@@ -377,7 +384,7 @@ Theme levels (implied/explicit) and the one-row review layout were added after m
 - **Comment layout:** code, a space, the details, then ` / ` and the existing comment. A code already present is replaced along with its details.
 - **Substance case in the code:** lowercase for a passing mention. Uppercase when the theme is pervasive or when both substances appear.
 - **Substance case in the details:** all caps for pervasive (`ALCOHOL`), all lowercase for passing (`alcohol`).
-- **Mature themes:** `M`, `S`, `V` uppercase and `h`, `c`, `g` lowercase, with precedence M > S > V > h > c > g. Violence is harm to others, and self-harm is harm to oneself.
+- **Mature themes:** lowercase means implied and uppercase explicit. Two or more of sex, violence, and self-harm give `m` if all are implied, otherwise `M`; exactly one uses its own letter. Crime appears only when that group is absent, and gambling only when the group and crime are absent. Violence is harm to others; self-harm is harm to oneself.
 - **Language set to Clean by hand:** no words are listed.
 - **Lyrics:** kept in the plugin cache. Never written to MP3s or sidecar files.
 - **Caching:** only web lookups (lyrics, themes) are cached. Billboard, language, and the comment are recomputed on every Analyze.
@@ -389,4 +396,4 @@ Theme levels (implied/explicit) and the one-row review layout were added after m
 - **Junk comments:** dropped when the whole existing comment matches a known junk pattern.
 - **ID3v1:** kept, written alongside ID3v2.4 (Picard's default).
 - **Failed steps:** marked with `Unchecked` in the details. Expected gaps (no lyrics, no API key, no Billboard data) are not.
-- **Run size:** the progress window appears for runs of more than 10 tracks, and a confirmation for runs of more than 22 uncached tracks. Both apply to automatic runs too.
+- **Run size:** the progress window appears for runs of more than 1 track, and a confirmation for runs of more than 22 uncached tracks. Both apply to automatic runs too.

@@ -27,6 +27,14 @@ def analyzer(api: PluginApi) -> Analyzer:
     return _analyzer
 
 
+def _on_file_added(api: PluginApi, track, file) -> None:
+    try:
+        if api.plugin_config[settings.AUTO_ANALYZE]:
+            analyzer(api).submit([file], automatic=True)
+    except Exception:
+        api.logger.exception("DJ Advisory: could not queue matched file for analysis")
+
+
 def _selected_files(action: BaseAction, objs) -> list:
     files = files_of(objs)
     if not files:
@@ -109,6 +117,7 @@ ITEM_ACTIONS = (Analyze, Reanalyze, Review, MarkInstrumental)
 def enable(api: PluginApi) -> None:
     settings.register(api)
     api.register_options_page(DJAdvisoryOptionsPage)
+    api.register_file_post_addition_to_track_processor(_on_file_added)
     for action in ITEM_ACTIONS:
         api.register_file_action(action)
         api.register_track_action(action)

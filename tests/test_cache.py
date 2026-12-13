@@ -40,6 +40,22 @@ def test_matching_keeps_fallback_entries(cache):
     assert cache.track_id("Other spelling", "Other title", None, recording_id="mbid-1") == matched
 
 
+def test_existing_recording_id_entry_wins_over_fallback(cache):
+    existing = cache.track_id("Other artist", "Other song", None, recording_id="mbid-1")
+    cache.set_lyrics(existing, "found", "recording lyrics", "user")
+    cache.set_override(existing, "language", "P")
+
+    fallback = cache.track_id("A", "Song", 180)
+    cache.set_lyrics(fallback, "found", "fallback lyrics", "user")
+    cache.set_override(fallback, "language", "-")
+
+    matched = cache.track_id("A", "Song", 180, recording_id="mbid-1")
+    assert matched == existing
+    assert cache.get_lyrics(matched) == Lyrics("found", "recording lyrics", "user")
+    assert cache.get_overrides(matched) == {"language": "P"}
+    assert cache.get_lyrics(fallback) == Lyrics("found", "fallback lyrics", "user")
+
+
 def test_recording_ids_keep_different_recordings_apart(cache):
     a = cache.track_id("A", "Song", 180, recording_id="mbid-1")
     b = cache.track_id("A", "Song", 180, recording_id="mbid-2")

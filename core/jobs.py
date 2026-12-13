@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from typing import Callable, Hashable, Iterable
 
 GROUP_WINDOW = 2.0  # seconds
-PROGRESS_THRESHOLD = 10  # show the progress window for runs with more tracks than this
+PROGRESS_THRESHOLD = 1  # show the progress window for runs with more tracks than this
 CONFIRM_THRESHOLD = 22  # ask first for runs with more uncached tracks than this
 
 
@@ -87,6 +87,8 @@ class JobQueue:
         for run in self._runs:
             if not run.cancelled:
                 waiting.update(i for i in run.items if i not in run.done)
+        if self._active is not None:
+            waiting.add(self._active)
         return waiting
 
     # --- Starting runs -------------------------------------------------------
@@ -97,8 +99,18 @@ class JobQueue:
         return [
             r
             for r in self._runs
-            if not r.started and not r.cancelled and (not r.automatic or now - r.last_added > self._window)
+            if not r.started and not r.cancelled and (not r.automatic or now - r.last_added >= self._window)
         ]
+
+    def seconds_until_ready(self) -> float | None:
+        """Time until the earliest unstarted automatic run is ready, or None if there is none."""
+        now = self._clock()
+        waiting = [
+            max(0.0, run.last_added + self._window - now)
+            for run in self._runs
+            if run.automatic and not run.started and not run.cancelled
+        ]
+        return min(waiting) if waiting else None
 
     def start(self, run: Run) -> None:
         run.started = True
@@ -108,10 +120,14 @@ class JobQueue:
         run.cancelled = True
         self._runs = [r for r in self._runs if r is not run]
 
+    def run_of(self, item: Hashable) -> Run | None:
+        """Return the active or waiting run that contains an item."""
+        return next((run for run in self._runs if item in run.items and item not in run.done), None)
+
     # --- Working -------------------------------------------------------------
 
     def next_item(self) -> Hashable | None:
-        """The next track to analyze, skipping held tracks. None if nothing is ready."""
+        """Claim the next track to analyze, skipping held tracks. None if nothing is ready."""
         if self._active is not None:
             return None
         for run in self._runs:
