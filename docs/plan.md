@@ -359,7 +359,7 @@ Unknown Billboard charts are not a reason to ask. Claude is sent the track's art
 A Claude error leaves the parser's result, cached with a flag so the next **Analyze** asks again. Without a key, the parser's result is used on its own. Entries read by Claude are marked in the review dialog's tooltip.
 
 **Genre tag.** When exactly one version's infobox artist matches the track's artist, that infobox's genres are combined with Picard's existing `genre` values and set on the file and its track (written on Save). This is separate from charts: it applies whether or not the song charted, and chart filtering, unchecked entries and Claude's answers don't affect it.
-- Picard's values come first, in their order and spelling; each infobox genre is appended if not already present. Values are trimmed and compared ignoring case, keeping the first spelling (`country` and `Country` are one genre; `Country` and `Country pop` are two).
+- Picard's values come first, in their order and spelling; each infobox genre is appended if not already present. Values are trimmed and compared ignoring case, keeping the first spelling (`country` and `Country` are one genre; `Country` and `Country pop` are two). The placeholder `unavailable` (any case) is dropped, from Picard's values too.
 - It runs on every analysis, cached tracks included, so a re-match that resets the genres to MusicBrainz's values gets them back. Running it again adds nothing.
 - With no article, no infobox genres, or no single matching version, the tag is left alone.
 

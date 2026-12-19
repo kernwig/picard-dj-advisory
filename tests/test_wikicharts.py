@@ -619,6 +619,8 @@ def test_parsed_entries_win_over_claudes_and_survive_a_rejected_answer():
         (["Country"], [], ["Country"]),
         ([" Country "], ["country", "Country pop"], ["Country", "Country pop"]),
         (["Rock", "", "rock"], ["Pop"], ["Rock", "Pop"]),
+        (["Unavailable"], ["Country"], ["Country"]),
+        (["Rock", "unavailable"], ["UNAVAILABLE", "Pop"], ["Rock", "Pop"]),
     ],
 )
 def test_union_genres(existing, wiki, expected):

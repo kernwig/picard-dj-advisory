@@ -1038,14 +1038,19 @@ def genre_charts(genres: str | Iterable[str]) -> set[str]:
     return charts
 
 
+# Genre values that mean "no genre" (casefolded); union_genres leaves them out.
+PLACEHOLDER_GENRES = frozenset({"unavailable"})
+
+
 def union_genres(existing: Iterable[str], wiki: Iterable[str]) -> list[str]:
     """Picard's genres first, then new Wikipedia genres in infobox order (decision 12).
 
     Values are trimmed and compared ignoring case; the first spelling wins, so
     "country" and "Country" are one genre, while "Country" and "Country pop" are two.
+    Placeholders such as "unavailable" are dropped, from Picard's values too.
     """
     result: list[str] = []
-    seen: set[str] = set()
+    seen: set[str] = set(PLACEHOLDER_GENRES)
     for value in [*existing, *wiki]:
         value = str(value).strip()
         if value and value.casefold() not in seen:
