@@ -67,7 +67,7 @@ def format_duration(seconds: float) -> str:
     return f"about {minutes} minute{'s' if minutes != 1 else ''}"
 
 
-def confirmation_text(total: int, uncached: int, has_key: bool, per_track: float) -> str:
+def confirmation_text(total: int, uncached: int, has_key: bool, per_track: float, wikipedia: bool = False) -> str:
     total = max(0, total)
     uncached = min(total, max(0, uncached))
     analyzed = total - uncached
@@ -75,7 +75,8 @@ def confirmation_text(total: int, uncached: int, has_key: bool, per_track: float
     if analyzed:
         lines.extend(("", f"{analyzed} are already analyzed; only their local checks will be rerun."))
     if uncached:
-        lookup_work = "lyric lookups and Claude calls" if has_key else "lyric lookups"
+        lookups = "lyric and Wikipedia lookups" if wikipedia else "lyric lookups"
+        lookup_work = f"{lookups} and Claude calls" if has_key else lookups
         lines.append(f"The other {uncached} need {lookup_work}.")
         lines.append(f"This takes {format_duration(estimate_seconds(uncached, per_track))}.")
     else:

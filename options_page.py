@@ -100,8 +100,10 @@ class DJAdvisoryOptionsPage(OptionsPage):
         behavior_layout = QtWidgets.QVBoxLayout(behavior)
         self.auto_analyze = QtWidgets.QCheckBox("Analyze automatically when a file is matched to a track")
         self.title_instrumental = QtWidgets.QCheckBox('Treat "Instrumental" in a title as instrumental')
+        self.wikipedia_lookup = QtWidgets.QCheckBox("Look up songs on Wikipedia (charts and genre)")
         behavior_layout.addWidget(self.auto_analyze)
         behavior_layout.addWidget(self.title_instrumental)
+        behavior_layout.addWidget(self.wikipedia_lookup)
         layout.addWidget(behavior)
 
         # Data folder
@@ -137,6 +139,7 @@ class DJAdvisoryOptionsPage(OptionsPage):
         self.model.setText(settings.claude_model(self.api))
         self.auto_analyze.setChecked(bool(config[settings.AUTO_ANALYZE]))
         self.title_instrumental.setChecked(bool(config[settings.TITLE_INSTRUMENTAL]))
+        self.wikipedia_lookup.setChecked(bool(config[settings.WIKIPEDIA_LOOKUP]))
         self.data_folder.setText(str(paths.data_dir()))
         self.chart_status.setText(chart_data_status())
         self._refresh_lists()
@@ -148,6 +151,7 @@ class DJAdvisoryOptionsPage(OptionsPage):
         config[settings.CLAUDE_MODEL] = self.model.text().strip()
         config[settings.AUTO_ANALYZE] = self.auto_analyze.isChecked()
         config[settings.TITLE_INSTRUMENTAL] = self.title_instrumental.isChecked()
+        config[settings.WIKIPEDIA_LOOKUP] = self.wikipedia_lookup.isChecked()
 
     # --- Claude connection test ------------------------------------------------
 

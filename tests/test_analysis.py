@@ -25,7 +25,7 @@ def run(info=None, **kw):
 
 def test_found_lyrics_without_themes():
     ev = run(info=an.TrackInfo(artist="Band", title="Song", comment="Warmup opener"))
-    assert ev.comment == "3C?? 1987#3Hot 1987#9R&B/Hip-Hop 1987YE#24Hot H** D** / Warmup opener"
+    assert ev.comment == "3C?? 1987#3Hot 1987YE#24Hot H** D** / Warmup opener"
     assert ev.status == an.NO_THEMES
     assert ev.auto_language == "C"
     assert ev.language_result.counts == {"hell": 2, "damn": 1}
@@ -86,7 +86,7 @@ def test_overrides():
             an.OV_EXCLUDED: ["w:Hot", "y:Hot:1987"],
         }
     )
-    assert ev.comment == "9-aV 1987#9R&B/Hip-Hop alcohol VIOLENCE"
+    assert ev.comment == "9-aV 1987#9R&B alcohol VIOLENCE"
     assert ev.auto_language == "C"  # the automatic value is still reported
 
 
@@ -131,3 +131,23 @@ def test_comment_tags():
     assert an.current_comment(tags) == "Ripped by WMP"
     assert an.current_comment({"comment": "mine", "comment:deu": "other"}) == "mine"
     assert an.current_comment({}) == ""
+
+
+def test_rnb_override_key_keeps_its_full_chart_name():
+    ev = run(overrides={an.OV_EXCLUDED: ["w:R&B/Hip-Hop", "w:Hot"]})
+    assert ev.comment.startswith("-C?? 1987YE#24Hot ")
+    assert "R&B" not in ev.comment
+    assert [m.chart for m in ev.weekly] == ["Hot", "R&B/Hip-Hop"]  # still listed in the review dialog
+
+
+def test_unchecking_the_best_placement_shows_the_next_best():
+    charts = ChartMatches(
+        weekly=[
+            WeeklyMatch(1, "Hot", "Song", "Band", 3, "1987-05-02", 18),
+            WeeklyMatch(2, "R&B/Hip-Hop", "Song", "Band", 9, "1987-06-01", 11),
+        ],
+        year_end=[YearEndMatch(3, "Hot", 1987, 24, "Song", "Band"), YearEndMatch(4, "Hot", 1988, 60, "Song", "Band")],
+    )
+    assert "1987#3Hot 1987YE#24Hot" in run(charts=charts).comment
+    ev = run(charts=charts, overrides={an.OV_EXCLUDED: ["w:Hot", "y:Hot:1987"]})
+    assert ev.comment.startswith("9C?? 1987#9R&B 1988YE#60Hot ")

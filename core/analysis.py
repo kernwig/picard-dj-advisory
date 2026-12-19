@@ -72,6 +72,7 @@ class TrackInfo:
     embedded_lyrics: str = ""
     comment: str = ""  # current comment in Picard's memory
     year: int | None = None
+    genres: str = ""
 
 
 def theme_override(key: str) -> str:

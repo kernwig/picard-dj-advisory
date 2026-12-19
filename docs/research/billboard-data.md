@@ -9,11 +9,12 @@ Research date: 2026-11-24. Every number below was measured by downloading the da
 | Hot 100, weekly | `utdata/rwd-billboard-data` | 1958-08-04 to the current week, updated weekly | **Use** |
 | Hot 100, year-end | Wikipedia's yearly "Billboard Year-End Hot 100 singles of YYYY" pages | 1959-2025; each new year appears in December | **Use** |
 | Genre charts, weekly | `pdp2600/chartscraper` | Six genre charts, from each chart's start to **2018-12-31**, then nothing | **Use**, with the limit stated in the README |
-| Genre charts, year-end | None found | Wikipedia has scattered pages for a few charts and years | Not available |
+| Genre charts, year-end | None found | Wikipedia has scattered pages for a few charts and years | Not available as a list |
+| Genre charts after 2018, year-end genre ranks, song genres | Each song's own Wikipedia article (added December 2026) | Whatever the article's chart tables list | **Use**, per song, during Analyze |
 
 Billboard's own site is not a usable source. Its historical charts are behind a paywall (Billboard Pro), as the `utdata` maintainer notes, and scraping it would likely conflict with its terms. Kaggle datasets need a logged-in account, so a plugin can't download them.
 
-**The main gap:** no open source has genre charts after 2018. Songs from 2019 on can only get Hot 100 entries.
+**The main gap:** no open source has genre charts after 2018. Song articles on Wikipedia fill part of it, song by song (see [Wikipedia Song Articles](#wikipedia-song-articles)).
 
 ## Weekly Hot 100
 
@@ -37,15 +38,16 @@ Billboard's own site is not a usable source. Its historical charts are behind a 
 ### Source: Wikipedia
 
 - **Pages:** "Billboard Year-End Hot 100 singles of YYYY", 1959-2025. The 1958 page redirects to a pre-Hot 100 "top 50" list, so 1959 is the first year. The 2026 page doesn't exist yet; Billboard publishes the year-end chart in December.
-- **Fetch:** `https://en.wikipedia.org/api/rest_v1/page/html/<title>` with an identifying User-Agent and a pause of about 2 seconds between pages. Wikipedia's other API endpoint (`action=parse`) returned "too many requests" after a few quick calls; the REST endpoint did not.
-- **Parse:** the rendered HTML, not the wiki source. The wiki source's table layout differs between eras (2024 and 2025 use a different row syntax), but the rendered HTML is the same everywhere: one `wikitable` with No., Title, Artist(s). Python's standard `html.parser` is enough.
-- **Measured:** all 67 pages (1959-2025) parse to 100 distinct ranks.
+- **Fetch (since December 2026):** the page source (wikitext) through the MediaWiki Action API, `action=query&titles=<up to 50 titles>&prop=revisions&rvprop=content&rvslots=main&redirects=1`, with an identifying User-Agent. One request fetches up to 50 pages (the API's limit), so 1959-2025 takes two requests instead of 67. A 50-title request was checked to return all 50 pages' source in one response.
+- **Parse:** the wikitext tables, read by the same code as song articles (`core/wikitext.py`). The 2024 and 2025 pages write each cell on its own line (`| scope="row" | 1` then `| "[[Lose Control (Teddy Swims song)|Lose Control]]" || [[Teddy Swims]]`); older pages write a row on one line (`|1 || "[[…]]" || [[…]]`). Both are table cells to the shared reader.
+- **Before December 2026** the import read the rendered HTML from `https://en.wikipedia.org/api/rest_v1/page/html/<title>`, one page at a time with a 2-second pause, because `action=parse` returned "too many requests" after a few quick calls. The batched `action=query` reads replaced it, and the HTML reader was removed.
+- **Measured (HTML, November 2026):** all 67 pages (1959-2025) parse to 100 distinct ranks. The saved 2024 and 1975 wikitext pages each give 100 rows with ranks 1-100.
 - **Quirks the parser must handle:**
   - Rows with only 2 cells, in 24 of the 67 years. The artist cell spans several rows when an artist has consecutive ranks, so the artist carries over from the row above.
   - 1969 has 101 ranked rows for 100 ranks, likely a tie or a split double A-side. Keep both rows.
   - Double A-sides in one title cell, such as `"Candle in the Wind 1997" / "Something About the Way You Look Tonight"`. Split on `" / "` and index each title.
   - Titles are wrapped in quotes, and artists use "featuring" and "and" (e.g. "Coolio featuring L.V.").
-- **Import time:** about 3 minutes for all 67 pages at a polite pace.
+- **Import time:** two requests for all 67 pages (formerly about 3 minutes, one page at a time).
 - **License:** Wikipedia text is CC BY-SA 4.0. Each user's plugin downloads the pages for that user's own use; nothing is redistributed.
 
 ## Weekly Genre Charts
@@ -81,7 +83,7 @@ Including these charts gives older songs genre chart entries, which matters most
 
 ## Chart Short Names
 
-The Hot 100 is `Hot`. No other short name starts with "Hot". The short name stays the same when Billboard renames a chart (the R&B chart has also been called "Hot R&B Sides", "Hot Soul Singles", and "Hot Black Singles").
+The Hot 100 is `Hot`. No other short name starts with "Hot". The short name stays the same when Billboard renames a chart (the R&B chart has also been called "Hot R&B Sides", "Hot Soul Singles", and "Hot Black Singles"). The comment writes the R&B/Hip-Hop chart as `R&B`; the short name itself is unchanged in the database, the cache and saved overrides.
 
 | Chart | Short name |
 |---|---|
@@ -92,6 +94,17 @@ The Hot 100 is `Hot`. No other short name starts with "Hot". The short name stay
 | Pop Airplay | `Pop` |
 | Hot Rock & Alternative Songs | `Rock` |
 | Hot Dance/Electronic Songs | `Dance/Electronic` |
+
+## Wikipedia Song Articles
+
+Added December 2026. Most charting songs have an English Wikipedia article whose **Weekly charts** and **Year-end charts** tables list chart placements by country. The plugin reads them during Analyze; the rules are in `plan.md` (Wikipedia section).
+
+- **Coverage:** whatever the article lists. Modern articles usually give the Hot 100 and the main genre and airplay charts, weekly and year-end. Older ones often give only the Hot 100 and the genre chart the song was known for.
+- **Row formats:** `{{single chart|<ID>|<position>|…}}` templates (IDs from Wikipedia's `Module:Music chart/single.json`), the newer `{{Year-end single chart}}`, and hand-written rows such as `US ''Billboard'' Hot Country Singles`. Billboard's chart names changed often, so the plugin maps former names (Hot Black Singles, Modern Rock Tracks, Easy Listening) to the short names.
+- **Years:** the table header gives the year (`Chart (2024)`). Many tables cover two years (`Chart (2019–2020)`); the first year is used and marked approximate.
+- **Several recordings on one page:** standards such as "Misty" have a section and infobox per notable recording. Some hits have a second infobox by the same artist, for a remix ("Despacito", under `===Justin Bieber remix===`) or a re-recording ("Shake It Off", under `== "Shake It Off (Taylor's Version)" ==` with that infobox name). The original's infobox is in the lead and its heading and name have no remix or version words, which is how the parser tells them apart.
+- **Live check, 2026-12-17:** the plugin's request code was run against the live API for 17 songs from 1959 to 2024. 15 gave their articles' US Billboard rows; "Despacito" and "Shake It Off" gave none without an API key, for the reason above, until the original-version rule was added on 2026-12-18. Despacito's US Hot Latin Songs row is labeled without "Billboard", so a known Billboard chart name is enough unless another publisher is named. "I Will Always Love You" by Whitney Houston is its own article, "I Will Always Love You (Whitney Houston recording)", ranked ninth in the search; the search returns ten results for that reason.
+- **Rate limits:** a script that sent Action API requests half a second apart without a contact address in its User-Agent got HTTP 429 after about ten requests. With the plugin's User-Agent and 1.5 seconds between requests there were none. Picard keeps requests to one host at least a second apart and retries 429 replies with backoff.
 
 ## Findings for Matching
 
@@ -114,11 +127,11 @@ Measured on the 11,333 distinct Hot 100 performer strings:
 
 ## Size and Import
 
-- **Downloads:** about 21 MB (Hot 100) plus about 33 MB (six genre charts, if included) plus 67 Wikipedia pages.
+- **Downloads:** about 21 MB (Hot 100) plus about 33 MB (six genre charts, if included) plus 67 Wikipedia pages, fetched in two requests.
 - **Local database:** the import keeps, per song and chart, the peak, the first date at the peak, weeks on chart, and year-end ranks. Measured on the full data: 73,290 weekly entries, 6,732 year-end entries, and 95,208 matching keys, in a **15 MB** SQLite file.
 - **Import time, measured:** parsing and aggregating all weekly charts takes about 2 seconds. Downloading the 67 year-end pages takes 3-6 minutes, depending on how much Wikipedia slows the requests.
 - **Matching time, measured:** 0.3 ms per track on average, 1.5 ms at worst, over 20 test tracks. Matching won't slow Picard down.
-- **Tools needed:** only Python's standard library (`csv`, `json`, `html.parser`, `sqlite3`), all available inside Picard.
+- **Tools needed:** only Python's standard library (`csv`, `json`, `sqlite3`), all available inside Picard.
 
 ## Matching Checked Against the Full Data
 
@@ -145,7 +158,7 @@ Results from `core/chartdb.py` on the full database (milestone 2), shown as the 
 - **Sources can disappear.** The chart data belongs to Billboard, and these archives are third-party compilations. A similar repo, `KoreanThinker/billboard-json`, has been disabled by GitHub staff for a terms-of-service violation; the reason isn't public. Mitigations:
   - The imported local database keeps working if a source goes away.
   - The secondary Hot 100 source covers the same years; the plugin would be updated to use it.
-- **Wikipedia pages can change.** A page edit could change a table's layout. The importer should check that each year has 100 ranks and report the years that don't, instead of importing them silently.
+- **Wikipedia pages can change.** A page edit could change a table's layout. The importer checks that each year has 100 ranks and reports the years that don't, instead of importing them silently. Song article rows that can't be read are skipped, or read by Claude when an API key is set.
 - **Billboard's terms.** This research didn't review Billboard's terms of use. The plugin downloads public archives for personal use and doesn't contact billboard.com.
 
 ## Decisions

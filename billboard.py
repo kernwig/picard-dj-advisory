@@ -14,19 +14,21 @@ from . import paths
 from .core.chartimport import (
     GENRE_FILES,
     HOT100_URL,
+    YEAR_END_TITLE,
     ImportCancelled,
     build_database,
     genre_url,
     replace_database,
     temporary_path,
-    year_end_url,
+    year_end_batches,
+    year_end_query_url,
     year_end_years,
 )
+from .core.wikitext import pages_from_response
 from .lyrics import user_agent
 
 CSV_DEADLINE_MS = 10 * 60 * 1000
 YEAR_END_DEADLINE_MS = 90 * 1000
-YEAR_END_PAUSE_MS = 2 * 1000
 
 
 def _status_code(reply) -> int:
@@ -59,13 +61,13 @@ class _BuildSignals(QtCore.QObject):
 
 
 class _BuildWorker(QtCore.QRunnable):
-    def __init__(self, path: Path, hot100: str, genres: dict[str, str], years: dict[int, str], today: date,
+    def __init__(self, path: Path, hot100: str, genres: dict[str, str], year_end_wikitext: dict[int, str], today: date,
                  cancelled: Event):
         super().__init__()
         self.path = path
         self.hot100 = hot100
         self.genres = genres
-        self.years = years
+        self.year_end_wikitext = year_end_wikitext
         self.today = today
         self.cancelled = cancelled
         self.signals = _BuildSignals()
@@ -76,7 +78,7 @@ class _BuildWorker(QtCore.QRunnable):
                 self.path,
                 self.hot100,
                 self.genres,
-                self.years,
+                self.year_end_wikitext,
                 self.today,
                 replace=False,
                 cancel_event=self.cancelled,
@@ -101,14 +103,15 @@ class Importer(QtCore.QObject):
         self.before_replace = before_replace
         self.today = date.today()
         self.years = year_end_years(self.today)
-        self.total = 1 + len(GENRE_FILES) + len(self.years)
+        self.year_batches = year_end_batches(self.years)
+        self.total = 1 + len(GENRE_FILES) + len(self.year_batches)
         self.step = 0
         self.hot100 = ""
         self.genres: dict[str, str] = {}
-        self.year_html: dict[int, str] = {}
+        self.year_wikitext: dict[int, str] = {}
         self.genre_index = 0
         self.year_index = 0
-        self.current_kind: tuple[str, str | int | None] | None = None
+        self.current_kind: tuple[str, object] | None = None
         self.request_token = 0
         self.done = False
         self.cancelled = Event()
@@ -117,9 +120,6 @@ class Importer(QtCore.QObject):
         self.deadline = QtCore.QTimer(self)
         self.deadline.setSingleShot(True)
         self.deadline.timeout.connect(self._on_timeout)
-        self.pause = QtCore.QTimer(self)
-        self.pause.setSingleShot(True)
-        self.pause.timeout.connect(self._request_pending_year)
 
     def start(self) -> None:
         self._get("hot100", HOT100_URL, CSV_DEADLINE_MS)
@@ -130,7 +130,6 @@ class Importer(QtCore.QObject):
         self.cancelled.set()
         self.request_token += 1
         self.deadline.stop()
-        self.pause.stop()
         self.current_kind = None
         if self.worker is None:
             temporary_path(self.path).unlink(missing_ok=True)
@@ -139,7 +138,7 @@ class Importer(QtCore.QObject):
     def _emit_progress(self, text: str) -> None:
         self.progress.emit(text, self.step, self.total)
 
-    def _get(self, kind: str, url: str, deadline_ms: int, detail: str | int | None = None) -> None:
+    def _get(self, kind: str, url: str, deadline_ms: int, detail: object = None) -> None:
         if self.cancelled.is_set() or self.done:
             return
         self.step += 1
@@ -151,7 +150,8 @@ class Importer(QtCore.QObject):
         elif kind == "genre":
             label = f"Downloading weekly {detail} chart"
         else:
-            label = f"Downloading year-end {detail} ({self.year_index}/{len(self.years)})"
+            batch = detail
+            label = f"Downloading year-end charts {batch[0]}–{batch[-1]} ({self.year_index}/{len(self.year_batches)})"
         self._emit_progress(label)
         self.deadline.start(deadline_ms)
         try:
@@ -180,7 +180,8 @@ class Importer(QtCore.QObject):
         if failed:
             message = _error_text(reply, code, error)
             if kind == "year_end":
-                self.api.logger.warning("DJ Advisory: year-end chart %s was skipped: %s", detail, message)
+                for year in detail:
+                    self.api.logger.warning("DJ Advisory: year-end chart %s was skipped: %s", year, message)
                 self._download_next_year()
             else:
                 self._download_failed(message)
@@ -191,7 +192,8 @@ class Importer(QtCore.QObject):
                 raise ValueError("The server returned an empty response.")
         except (TypeError, ValueError) as error:
             if kind == "year_end":
-                self.api.logger.warning("DJ Advisory: year-end chart %s was skipped: %s", detail, error)
+                for year in detail:
+                    self.api.logger.warning("DJ Advisory: year-end chart %s was skipped: %s", year, error)
                 self._download_next_year()
             else:
                 self._download_failed(str(error))
@@ -205,7 +207,22 @@ class Importer(QtCore.QObject):
             self.genre_index += 1
             self._download_genre(self.genre_index)
         else:
-            self.year_html[int(detail)] = text
+            try:
+                pages = pages_from_response(text)
+            except (TypeError, ValueError) as error:
+                for year in detail:
+                    self.api.logger.warning("DJ Advisory: year-end chart %s was skipped: %s", year, error)
+                self._download_next_year()
+                return
+            for year in detail:
+                title = YEAR_END_TITLE.format(year)
+                page = pages.get(title)
+                if page is None:
+                    page = pages.get(title.replace("_", " "))
+                if page is None:
+                    self.api.logger.warning("DJ Advisory: year-end chart %s was missing from the API response", year)
+                else:
+                    self.year_wikitext[year] = page
             self._download_next_year()
 
     def _on_timeout(self) -> None:
@@ -215,7 +232,8 @@ class Importer(QtCore.QObject):
         self.current_kind = None
         self.request_token += 1
         if kind == "year_end":
-            self.api.logger.warning("DJ Advisory: year-end chart %s timed out and was skipped", detail)
+            for year in detail:
+                self.api.logger.warning("DJ Advisory: year-end chart %s timed out and was skipped", year)
             self._download_next_year()
         else:
             self._download_failed("No reply before the download deadline.")
@@ -240,28 +258,18 @@ class Importer(QtCore.QObject):
         if self.done or self.cancelled.is_set():
             return
         self.current_kind = None
-        if self.year_index >= len(self.years):
+        if self.year_index >= len(self.year_batches):
             self._build()
             return
-        year = self.years[self.year_index]
+        years = self.year_batches[self.year_index]
         self.year_index += 1
-        if self.year_index > 1:
-            self.pause.start(YEAR_END_PAUSE_MS)
-            self._pending_year = year
-            return
-        self._get("year_end", year_end_url(year), YEAR_END_DEADLINE_MS, year)
-
-    def _request_pending_year(self) -> None:
-        year = getattr(self, "_pending_year", None)
-        if year is not None and not self.done and not self.cancelled.is_set():
-            self._pending_year = None
-            self._get("year_end", year_end_url(year), YEAR_END_DEADLINE_MS, year)
+        self._get("year_end", year_end_query_url(years), YEAR_END_DEADLINE_MS, years)
 
     def _build(self) -> None:
         if self.done or self.cancelled.is_set():
             return
         self._emit_progress("Building the chart database…")
-        self.worker = _BuildWorker(self.path, self.hot100, self.genres, self.year_html, self.today, self.cancelled)
+        self.worker = _BuildWorker(self.path, self.hot100, self.genres, self.year_wikitext, self.today, self.cancelled)
         self.worker.signals.completed.connect(self._on_build_done)
         QtCore.QThreadPool.globalInstance().start(self.worker)
 
@@ -290,7 +298,6 @@ class Importer(QtCore.QObject):
             return
         self.done = True
         self.deadline.stop()
-        self.pause.stop()
         self.current_kind = None
         self.finished.emit(ok, message)
 

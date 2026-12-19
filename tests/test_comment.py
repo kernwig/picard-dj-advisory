@@ -18,6 +18,7 @@ from core.comment import (
     YearEndRank,
     build_code,
     build_comment,
+    build_details,
     compile_junk_patterns,
     existing_note,
     is_generated,
@@ -77,7 +78,7 @@ def test_plan_examples():
                 year_end=[YearEndRank("R&B/Hip-Hop", 1999, 11)],
             ),
             "",
-            "2--- 1999#2R&B/Hip-Hop 1999#14Hot 1999YE#11R&B/Hip-Hop",
+            "2--- 1999#2R&B 1999YE#11R&B",
         ),
         (
             Findings(
@@ -267,3 +268,30 @@ def test_round_trip_keeps_note_through_reruns():
     assert first == "--a- alcohol / Warmup / opener"
     second = build_comment(clean(alcohol=PERVASIVE), existing_note(first, JUNK)[0])
     assert second == "--A- ALCOHOL / Warmup / opener"
+
+
+# --- Billboard words: one weekly and one year-end (decisions 9 and 11) ---------
+
+
+def test_rnb_chart_is_written_rnb_in_the_comment():
+    f = clean(weekly=[WeeklyPeak("R&B/Hip-Hop", 2, 1999)], year_end=[YearEndRank("R&B/Hip-Hop", 1999, 11)])
+    assert build_details(f) == ["1999#2R&B", "1999YE#11R&B"]
+
+
+def test_only_the_best_weekly_and_year_end_words_are_written():
+    f = clean(
+        weekly=[WeeklyPeak("Hot", 29, 2024), WeeklyPeak("Country", 6, 2024), WeeklyPeak("Rock", 8, 2024)],
+        year_end=[YearEndRank("Hot", 2024, 70), YearEndRank("Country", 2025, 59), YearEndRank("Country", 2024, 61)],
+    )
+    assert build_details(f) == ["2024#6Country", "2025YE#59Country"]
+    assert build_code(f)[0] == "6"
+
+
+def test_ties_use_chart_order_then_earlier_year():
+    weekly = [WeeklyPeak("Rock", 3, 1990), WeeklyPeak("Country", 3, 1991), WeeklyPeak("Country", 3, 1989)]
+    year_end = [YearEndRank("Pop", 1990, 10), YearEndRank("Hot", 1992, 10), YearEndRank("Hot", 1991, 10)]
+    assert build_details(clean(weekly=weekly, year_end=year_end)) == ["1989#3Country", "1991YE#10Hot"]
+
+
+def test_year_end_word_without_weekly_word():
+    assert build_details(clean(weekly=[], year_end=[YearEndRank("Hot", 1975, 91)])) == ["1975YE#91Hot"]

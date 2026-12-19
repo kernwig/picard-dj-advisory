@@ -21,6 +21,9 @@ CODE_RE = re.compile(r"^[1-9?-][-CP?][-aAdD?][-mMsSvVhHcCgG?](?: |$)")
 
 # Chart short names in tie-break order: the Hot 100 first.
 CHART_ORDER = ("Hot", "Country", "R&B/Hip-Hop", "Latin", "Pop", "Rock", "Dance/Electronic")
+# How a chart is written in the comment, where it differs from its short name.
+# The short name itself (stored in charts.db, the cache and overrides) is unchanged.
+COMMENT_NAMES = {"R&B/Hip-Hop": "R&B"}
 
 NONE, PASSING, PERVASIVE = "none", "passing", "pervasive"
 SUBSTANCE_LEVELS = (NONE, PASSING, PERVASIVE)
@@ -151,12 +154,24 @@ def build_code(f: Findings) -> str:
     return _code_billboard(f) + _code_language(f) + _code_substances(f) + _code_themes(f)
 
 
+def comment_chart_name(chart: str) -> str:
+    """The chart's word in the comment: R&B/Hip-Hop is written R&B (decision 9)."""
+    return COMMENT_NAMES.get(chart, chart)
+
+
 def _billboard_details(f: Findings) -> list[str]:
+    """At most one weekly and one year-end word: the best placement of each kind.
+
+    Ties go to chart order (Hot first), then the earlier year. Every entry is
+    still listed in the review dialog.
+    """
     words: list[str] = []
-    weekly = sorted(f.weekly or [], key=lambda w: (w.peak, _chart_rank(w.chart), w.year))
-    words += [f"{w.year}#{w.peak}{w.chart}" for w in weekly]
-    year_end = sorted(f.year_end, key=lambda y: (y.year, _chart_rank(y.chart), y.rank))
-    words += [f"{y.year}YE#{y.rank}{y.chart}" for y in year_end]
+    if f.weekly:
+        w = min(f.weekly, key=lambda w: (w.peak, _chart_rank(w.chart), w.year))
+        words.append(f"{w.year}#{w.peak}{comment_chart_name(w.chart)}")
+    if f.year_end:
+        y = min(f.year_end, key=lambda y: (y.rank, _chart_rank(y.chart), y.year))
+        words.append(f"{y.year}YE#{y.rank}{comment_chart_name(y.chart)}")
     return words
 
 

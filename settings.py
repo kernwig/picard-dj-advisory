@@ -10,6 +10,7 @@ ANTHROPIC_API_KEY = "anthropic_api_key"
 CLAUDE_MODEL = "claude_model"
 AUTO_ANALYZE = "auto_analyze"
 TITLE_INSTRUMENTAL = "title_instrumental"
+WIKIPEDIA_LOOKUP = "wikipedia_lookup"
 
 # Claude Haiku 5.5: Anthropic's model for high-volume classification.
 DEFAULT_CLAUDE_MODEL = "claude-haiku-5-5"
@@ -19,6 +20,7 @@ DEFAULTS = {
     CLAUDE_MODEL: DEFAULT_CLAUDE_MODEL,
     AUTO_ANALYZE: True,
     TITLE_INSTRUMENTAL: True,
+    WIKIPEDIA_LOOKUP: True,
 }
 
 

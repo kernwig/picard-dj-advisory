@@ -6,8 +6,10 @@
    closest result (core/lrclib.py).
 
 Picard spaces out requests to the same host and retries 429 and 503 replies
-itself. Picard drops a request without calling back when it times out or when
-the user stops all requests, so every lookup has its own deadline.
+itself. A timeout, a dropped connection or a passing server error comes back
+as a failure, which the plugin retries (core/network.py). Picard drops a
+request without calling back when the user stops all requests, so every
+lookup also has its own deadline.
 """
 
 from __future__ import annotations
@@ -17,7 +19,7 @@ from typing import Any, Callable
 from PyQt6 import QtCore
 from PyQt6.QtNetwork import QNetworkRequest
 
-from .core import lrclib
+from .core import lrclib, network
 from .core.analysis import TrackInfo
 
 HOMEPAGE = "https://github.com/kernwig/picard-dj-advisory"
@@ -50,6 +52,8 @@ class _Lookup(QtCore.QObject):
         self.info = info
         self.callback = callback
         self.done = False
+        self.last_request: tuple[str, dict[str, str], Any] | None = None
+        self.network_retries = 0
         self.timer = QtCore.QTimer(self)
         self.timer.setSingleShot(True)
         self.timer.timeout.connect(lambda: self._finish(None, "no reply from LRCLIB"))
@@ -65,6 +69,7 @@ class _Lookup(QtCore.QObject):
             self._search()
 
     def _request(self, path: str, params: dict[str, str], handler) -> None:
+        self.last_request = (path, params, handler)
         self.api.web_service.get_url(
             url=f"https://{lrclib.HOST}{path}",
             unencoded_queryargs=params,
@@ -96,7 +101,7 @@ class _Lookup(QtCore.QObject):
             self.api.logger.debug("DJ Advisory: LRCLIB /api/get -> %d, trying search", code)
             self._search()
             return
-        self._finish(None, self._describe(reply, code))
+        self._fail(reply, code)
 
     def _on_search(self, document: Any, reply, error) -> None:
         if self.done:
@@ -113,7 +118,26 @@ class _Lookup(QtCore.QObject):
             self.api.logger.debug("DJ Advisory: LRCLIB /api/search -> %d (no match)", code)
             self._finish(lrclib.NOT_FOUND, "")
             return
-        self._finish(None, self._describe(reply, code))
+        self._fail(reply, code)
+
+    def _fail(self, reply, code: int) -> None:
+        """Retry a passing failure (core/network.py), or give up."""
+        problem = self._describe(reply, code)
+        if network.is_transient(code) and self.network_retries < network.NETWORK_RETRIES and self.last_request:
+            self.network_retries += 1
+            wait = network.retry_wait_s(self.network_retries)
+            self.api.logger.debug(
+                "DJ Advisory: LRCLIB %s; trying again in %d s (%s - %s)",
+                problem, wait, self.info.artist, self.info.title,
+            )
+            self.timer.start(DEADLINE_MS + wait * 1000)
+            QtCore.QTimer.singleShot(wait * 1000, self._resend)
+            return
+        self._finish(None, problem)
+
+    def _resend(self) -> None:
+        if not self.done and self.last_request is not None:
+            self._request(*self.last_request)
 
     @staticmethod
     def _describe(reply, code: int) -> str:

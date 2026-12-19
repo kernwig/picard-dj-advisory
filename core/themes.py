@@ -49,14 +49,20 @@ attraction, and love alone are "none".
 Harm to oneself is self_harm, not violence. Merely mentioning military service, \
 soldiers, a tour of duty, veterans, police, or weapons is "none" unless the lyric \
 suggests or describes someone being hurt or killed.
-- self_harm: harm to oneself, such as suicide, self-injury, or wanting to die.
+- self_harm: someone deliberately harming or killing themselves, or thoughts or \
+statements of wanting to: suicide, suicidal thoughts, self-injury such as cutting \
+or burning oneself, or wanting to die. Risk, danger, recklessness, or dying from \
+some other cause (an accident, a fight, a hard climb) is not self_harm, and \
+neither are common expressions about death, such as "a hill I'll die on" \
+(stubbornness), "ride or die" (loyalty), or "it'll be the death of me".
 - crime: illegal acts other than violence and drug use, such as theft, robbery, \
 burglary, or fraud.
 - gambling: betting, casinos, or card and dice games for money.
 A song can have several themes. A murder-suicide is both violence and self_harm. \
 Breakup songs, sadness, and heartbreak are not self_harm unless they describe \
-wanting to die or hurting oneself. Figurative language ("you're killing me", \
-"I'm dying to see you") is not violence or self_harm.
+wanting to die or deliberately hurting oneself. Figurative language and idioms \
+("you're killing me", "I'm dying to see you", "get me killed") are not violence \
+or self_harm.
 - "implied": suggested rather than described, such as innuendo, a euphemism, \
 the aftermath, or a non-graphic reference to the act.
 - "explicit": the act is named or described directly or graphically.
@@ -100,6 +106,10 @@ not violence.
 - "Letting it ride on red": gambling implied.
 - "Lost the rent money at the casino": gambling explicit.
 - "I don't want to live without you" as a love line: self_harm none.
+- "A hill that I will die upon if the climb don't get me killed": self_harm \
+none, violence none; an idiom for stubbornness and a risk of dying, not a wish to die.
+- "Gonna drink till I'm dead" as party bravado: self_harm none, alcohol pervasive \
+if it recurs.
 """
 
 

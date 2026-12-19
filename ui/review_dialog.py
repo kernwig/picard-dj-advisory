@@ -9,6 +9,7 @@ Layout and behavior follow docs/ui-design.md, "Review Dialog":
 from __future__ import annotations
 
 import html
+from urllib.parse import quote
 
 from PyQt6 import QtCore, QtGui, QtWidgets
 
@@ -17,6 +18,7 @@ from ..analyzer import SOURCE_FILE, SOURCE_LRCLIB, SOURCE_USER, Analyzer, apply_
 from ..core import analysis as an
 from ..core import highlight
 from ..core.chartdb import CHARTS
+from ..core.wikicharts import chart_label_name
 from ..core.comment import (
     EXPLICIT,
     IMPLIED,
@@ -41,6 +43,35 @@ BILLBOARD_MAX_HEIGHT = 170  # about 6 rows; longer chart histories scroll inside
 
 LANGUAGE_NAMES = {PROFANITY: "Profanity", CURSING: "Cursing", CLEAN: "Clean"}
 SOURCE_NAMES = {SOURCE_FILE: "File", SOURCE_LRCLIB: "LRCLIB", SOURCE_USER: "Entered by you"}
+
+
+def chart_name(match) -> str:
+    """The chart column: Wikipedia's own chart name for a Wikipedia entry, else the full Billboard name."""
+    if match.source == "wiki" and match.label:
+        name = chart_label_name(match.label)
+        if name:
+            return name
+    return CHARTS.get(match.chart, match.chart)
+
+
+def wiki_tooltip(match) -> str:
+    """Tooltip of the W mark on a Wikipedia chart entry."""
+    lines = [f"Wikipedia article: {match.article}"]
+    if match.label:
+        lines.append(f"Original chart label: {match.label}")
+    lines.append(f"Counted as: {CHARTS.get(match.chart, match.chart)}")
+    year_from, year_to = getattr(match, "year_from", 0), getattr(match, "year_to", 0)
+    if year_from and year_to:
+        shown = int(match.peak_date[:4]) if hasattr(match, "peak_date") else year_from
+        if shown != year_from:
+            lines.append(f"The table covers {year_from}–{year_to}; {shown} is the song's US Hot 100 year.")
+        else:
+            lines.append(f"The table covers {year_from}–{year_to}; this is the first year.")
+    elif match.approximate:
+        lines.append("The table covers several years; this is the first.")
+    if match.claude:
+        lines.append("Read by Claude")
+    return "\n".join(lines)
 
 
 def _grey(text: str) -> QtWidgets.QLabel:
@@ -440,9 +471,9 @@ class ReviewDialog(QtWidgets.QDialog):
         _clear_layout(grid)
         # A compact table: year box | Weekly / Year-end | chart | rank | weeks, then an empty stretch column,
         # so each column is only as wide as its longest text.
-        columns = 6
+        columns = 7
         row = 0
-        if not ev.charts_imported:
+        if not ev.charts_imported and not ev.weekly and not ev.year_end:
             grid.addWidget(_grey("Billboard data is not imported yet."), row, 0, 1, columns)
             self._fit_billboard()
             return
@@ -450,26 +481,40 @@ class ReviewDialog(QtWidgets.QDialog):
         if not ev.weekly and not ev.year_end:
             notes.append("No chart history found.")
         entries = [
-            (an.weekly_key(m), m.peak_date[:4], "Weekly", m.chart, m.peak, f"{m.weeks} wks") for m in ev.weekly
-        ] + [(an.year_end_key(m), str(m.year), "Year-end", m.chart, m.rank, "") for m in ev.year_end]
+            (an.weekly_key(m), m.peak_date[:4], "Weekly", m.chart, m.peak, f"{m.weeks} wks" if m.weeks else "", m)
+            for m in ev.weekly
+        ] + [(an.year_end_key(m), str(m.year), "Year-end", m.chart, m.rank, "", m) for m in ev.year_end]
         right = QtCore.Qt.AlignmentFlag.AlignRight | QtCore.Qt.AlignmentFlag.AlignVCenter
-        for key, year, kind, chart, rank, weeks in entries:
-            box = QtWidgets.QCheckBox(year)
+        wiki_article = ""
+        for key, year, kind, chart, rank, weeks, match in entries:
+            box = QtWidgets.QCheckBox(("~" if match.approximate else "") + year)
             box.setChecked(key not in ev.excluded)
             box.setToolTip("Uncheck a wrong match to drop it.")
             box.toggled.connect(lambda checked, k=key: self._on_chart_toggled(k, checked))
             grid.addWidget(box, row, 0)
             grid.addWidget(QtWidgets.QLabel(kind), row, 1)
-            grid.addWidget(QtWidgets.QLabel(CHARTS.get(chart, chart)), row, 2)
+            grid.addWidget(QtWidgets.QLabel(chart_name(match)), row, 2)
             grid.addWidget(QtWidgets.QLabel(f"#{rank}"), row, 3, right)
             if weeks:
                 grid.addWidget(QtWidgets.QLabel(weeks), row, 4, right)
+            source_label = QtWidgets.QLabel("W" if match.source == "wiki" else "")
+            if match.source == "wiki":
+                source_label.setToolTip(wiki_tooltip(match))
+                wiki_article = wiki_article or match.article
+            grid.addWidget(source_label, row, 5)
+            row += 1
+        if wiki_article:
+            url = "https://en.wikipedia.org/wiki/" + quote(wiki_article.replace(" ", "_"), safe="()")
+            link = QtWidgets.QLabel(f'<a href="{html.escape(url, quote=True)}">Open Wikipedia article</a>')
+            link.setOpenExternalLinks(True)
+            grid.addWidget(link, row, 0, 1, columns)
             row += 1
         if ev.from_original:
             notes.append("Chart history of the original song; this remix didn't chart.")
         hot_years = [int(m.peak_date[:4]) for m in ev.weekly if m.chart == "Hot"]
         first_year = min(hot_years) if hot_years else info.year
-        if first_year and first_year >= GENRE_DATA_ENDS:
+        has_wiki = any(m.source == "wiki" for m in [*ev.weekly, *ev.year_end])
+        if first_year and first_year >= GENRE_DATA_ENDS and not has_wiki:
             notes.append("Genre chart data ends in 2018.")
         if notes:
             note = _grey(" ".join(notes))

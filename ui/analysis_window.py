@@ -11,6 +11,7 @@ from ..core.progress import RunStats, format_duration
 
 class AnalysisWindow(QtWidgets.QDialog):
     cancel_requested = QtCore.pyqtSignal()
+    review_requested = QtCore.pyqtSignal()  # Review clicked after the run: the window closes itself
 
     def __init__(self, total: int, parent=None):
         super().__init__(parent)
@@ -57,6 +58,11 @@ class AnalysisWindow(QtWidgets.QDialog):
 
         buttons = QtWidgets.QHBoxLayout()
         buttons.addStretch(1)
+        self.review_button = QtWidgets.QPushButton("Review")
+        self.review_button.setToolTip("Close this window and review the analyzed tracks.")
+        self.review_button.clicked.connect(self._review_clicked)
+        self.review_button.hide()
+        buttons.addWidget(self.review_button)
         self.cancel_button = QtWidgets.QPushButton("Cancel")
         self.cancel_button.clicked.connect(self._button_clicked)
         buttons.addWidget(self.cancel_button)
@@ -88,7 +94,8 @@ class AnalysisWindow(QtWidgets.QDialog):
             self._wait_timer.stop()
             self.wait.hide()
 
-    def finish(self, text: str) -> None:
+    def finish(self, text: str, can_review: bool = False) -> None:
+        """Show the summary. can_review: some tracks were analyzed, so offer Review."""
         self._finished = True
         self._wait_timer.stop()
         self.wait.hide()
@@ -99,6 +106,10 @@ class AnalysisWindow(QtWidgets.QDialog):
         self.summary.show()
         self.cancel_button.setText("Close")
         self.cancel_button.setEnabled(True)
+        if can_review:
+            self.review_button.show()
+            self.review_button.setDefault(True)
+            self.review_button.setFocus()
 
     def _tick_wait(self) -> None:
         self._wait_remaining -= 1
@@ -110,6 +121,10 @@ class AnalysisWindow(QtWidgets.QDialog):
 
     def _update_wait_label(self) -> None:
         self.wait.setText(f"Waiting for Claude rate limit: {self._wait_remaining} seconds")
+
+    def _review_clicked(self) -> None:
+        self.review_requested.emit()
+        self.close()
 
     def _button_clicked(self) -> None:
         if self._finished:

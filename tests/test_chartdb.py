@@ -1,4 +1,5 @@
 import sqlite3
+from pathlib import Path
 
 import pytest
 
@@ -14,10 +15,11 @@ from core.chartdb import (
     match,
     parse_chartscraper,
     parse_utdata_hot100,
-    parse_wikipedia_year_end,
+    parse_year_end_wikitext,
     set_meta,
 )
 from core.comment import WeeklyPeak, YearEndRank
+from core.wikitext import pages_from_response
 
 UTDATA = """chart_week,current_week,title,performer,last_week,peak_pos,wks_on_chart,wks_at_no1
 1987-01-03,12,Walk Like An Egyptian,Bangles,15,12,8,NA
@@ -34,18 +36,19 @@ CHARTSCRAPER = """,ranking,artist,title,last_week_rank,peak_position,weeks_on_ch
 1995-08-12_1,1,Shania Twain,Any Man Of Mine,3,1,2,1995-08-12
 """
 
-# Mimics Wikipedia's rendered tables: footnotes, a spanned artist cell,
-# a double A-side, and a tie.
-YEAR_END_HTML = """
-<table class="wikitable sortable">
-<tr><th>No.</th><th>Title</th><th>Artist(s)</th></tr>
-<tr><td>1</td><td>"<a>Candle in the Wind 1997</a>" / "<a>Something About the Way You Look Tonight</a>"</td>
-    <td rowspan="2">Elton John<sup>[a]</sup></td></tr>
-<tr><td>2</td><td>"<a>Another Elton Song</a>"</td></tr>
-<tr><td>3</td><td>"Walk Like an Egyptian"</td><td>The Bangles</td></tr>
-<tr><td>3</td><td>"Tied Song"</td><td>Someone</td></tr>
-</table>
-<table class="navbox"><tr><td>99</td><td>ignored</td><td>ignored</td></tr></table>
+YEAR_END_WIKITEXT = """{| class="wikitable"
+! No.
+! Title
+! Artist(s)
+|-
+| 1 || "Candle in the Wind 1997" / "Something About the Way You Look Tonight" || Elton John
+|-
+| 2 || "Another Elton Song"
+|-
+| 3 || "Walk Like an Egyptian" || The Bangles
+|-
+| 3 || "Tied Song" || Someone
+|}
 """
 
 
@@ -61,8 +64,8 @@ def db():
     return conn
 
 
-def test_parse_year_end():
-    rows = parse_wikipedia_year_end(YEAR_END_HTML)
+def test_parse_year_end_wikitext():
+    rows = parse_year_end_wikitext(YEAR_END_WIKITEXT)
     assert rows == [
         YearEndRow(1, "Candle in the Wind 1997", "Elton John"),
         YearEndRow(1, "Something About the Way You Look Tonight", "Elton John"),
@@ -70,6 +73,14 @@ def test_parse_year_end():
         YearEndRow(3, "Walk Like an Egyptian", "The Bangles"),
         YearEndRow(3, "Tied Song", "Someone"),
     ]
+
+
+def test_parse_real_year_end_api_fixture():
+    path = Path(__file__).parent / "fixtures" / "wikipedia" / "year_end_2024_1975.json"
+    pages = pages_from_response(path.read_text(encoding="utf-8"))
+    for title in ("Billboard Year-End Hot 100 singles of 1975", "Billboard Year-End Hot 100 singles of 2024"):
+        rows = parse_year_end_wikitext(pages[title])
+        assert check_year_end(rows)
 
 
 def test_check_year_end():

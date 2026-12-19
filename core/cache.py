@@ -1,7 +1,18 @@
 """The plugin's own SQLite cache: web lookup results and the user's overrides.
 
-Only results from web services (lyrics, Claude themes) are cached. Billboard
-matches, word detection, and the comment are recomputed on every Analyze.
+Only results from web services (lyrics, Wikipedia, Claude themes) are cached.
+Billboard matches, word detection, and the comment are recomputed on every Analyze.
+
+Everything expires: each time the cache opens, rows older than MAX_AGE_DAYS
+are deleted (lyrics, themes, Wikipedia results and overrides, each by the time
+it was written), and then the tracks left with nothing. The plugin usually
+sees a track once, so the cache only has to last through a backfill session and
+a later review.
+
+A cache written under another SCHEMA_VERSION is deleted whole when it opens,
+and rebuilt empty. Bump SCHEMA_VERSION with any incompatible change: a change
+to the tables, or to what a cached row means (for example a Wikipedia parser
+change that would read cached pages differently).
 
 Tracks are identified by MusicBrainz recording ID when known. Otherwise by
 artist + title + duration, where durations within 2 seconds count as the same
@@ -19,8 +30,14 @@ from typing import Any
 
 from .normalize import artist_keys, normalize_title
 
-SCHEMA_VERSION = 1
+# 3: rows expire after MAX_AGE_DAYS (overrides gained a time); the Wikipedia
+#    parser picks the original of several versions by one artist.
+# 4: weekly Wikipedia entries keep a table's year range (year_to).
+# 5: the themes prompt's narrower self_harm definition (cached themes would differ).
+SCHEMA_VERSION = 5
 DURATION_TOLERANCE = 2  # seconds
+MAX_AGE_DAYS = 30
+MAX_AGE_SECONDS = MAX_AGE_DAYS * 24 * 60 * 60
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS tracks (
@@ -44,10 +61,17 @@ CREATE TABLE IF NOT EXISTS themes (
     model TEXT NOT NULL,
     updated REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS wiki (
+    track_id INTEGER PRIMARY KEY REFERENCES tracks (id),
+    article TEXT NOT NULL DEFAULT '',
+    payload TEXT,
+    fetched_at REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS overrides (
     track_id INTEGER NOT NULL REFERENCES tracks (id),
     name TEXT NOT NULL,
     value TEXT NOT NULL,        -- JSON
+    updated REAL NOT NULL,
     PRIMARY KEY (track_id, name)
 );
 CREATE TABLE IF NOT EXISTS timings (
@@ -65,13 +89,53 @@ class Lyrics:
     source: str
 
 
+@dataclass(frozen=True)
+class Wiki:
+    article: str
+    payload: dict[str, Any] | None
+    fetched_at: float
+
+
 class Cache:
-    def __init__(self, path: str):
+    def __init__(self, path: str, now: float | None = None):
         # Used on Picard's main thread only, but Picard may disable the plugin (and close this) from a worker thread.
         self.conn = sqlite3.connect(path, check_same_thread=False)
+        self._drop_other_version()
         self.conn.executescript(_SCHEMA)
         self.conn.execute(
-            "INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', ?)", (str(SCHEMA_VERSION),)
+            "INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', ?)", (str(SCHEMA_VERSION),)
+        )
+        self.prune(now)
+        self.conn.commit()
+
+    def _drop_other_version(self) -> None:
+        """Delete every table of a cache written under another SCHEMA_VERSION."""
+        tables = [
+            name for (name,) in self.conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+            )
+        ]
+        if not tables:
+            return
+        version = None
+        if "meta" in tables:
+            row = self.conn.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
+            version = row[0] if row else None
+        if version == str(SCHEMA_VERSION):
+            return
+        for name in tables:
+            self.conn.execute(f'DROP TABLE "{name}"')
+        self.conn.commit()
+        self.conn.execute("VACUUM")
+
+    def prune(self, now: float | None = None) -> None:
+        """Delete everything older than MAX_AGE_DAYS, then the tracks left with nothing."""
+        cutoff = (time.time() if now is None else now) - MAX_AGE_SECONDS
+        for table, column in (("lyrics", "updated"), ("themes", "updated"), ("wiki", "fetched_at"), ("overrides", "updated")):
+            self.conn.execute(f"DELETE FROM {table} WHERE {column} < ?", (cutoff,))
+        self.conn.execute(
+            "DELETE FROM tracks WHERE id NOT IN (SELECT track_id FROM lyrics UNION SELECT track_id FROM themes"
+            " UNION SELECT track_id FROM wiki UNION SELECT track_id FROM overrides)"
         )
         self.conn.commit()
 
@@ -151,6 +215,34 @@ class Cache:
         self.conn.execute("DELETE FROM themes WHERE track_id = ?", (track_id,))
         self.conn.commit()
 
+    # --- Wikipedia ----------------------------------------------------------
+
+    def get_wiki(self, track_id: int) -> Wiki | None:
+        row = self.conn.execute(
+            "SELECT article, payload, fetched_at FROM wiki WHERE track_id = ?", (track_id,)
+        ).fetchone()
+        if not row:
+            return None
+        article, payload, fetched_at = row
+        return Wiki(article, json.loads(payload) if payload is not None else None, fetched_at)
+
+    def set_wiki(
+        self,
+        track_id: int,
+        article: str,
+        payload: dict[str, Any] | None,
+        fetched_at: float | None = None,
+    ) -> None:
+        self.conn.execute(
+            "INSERT OR REPLACE INTO wiki (track_id, article, payload, fetched_at) VALUES (?, ?, ?, ?)",
+            (track_id, article, json.dumps(payload) if payload is not None else None, time.time() if fetched_at is None else fetched_at),
+        )
+        self.conn.commit()
+
+    def clear_wiki(self, track_id: int) -> None:
+        self.conn.execute("DELETE FROM wiki WHERE track_id = ?", (track_id,))
+        self.conn.commit()
+
     # --- Overrides -----------------------------------------------------------
 
     def get_overrides(self, track_id: int) -> dict[str, Any]:
@@ -163,8 +255,8 @@ class Cache:
 
     def set_override(self, track_id: int, name: str, value: Any) -> None:
         self.conn.execute(
-            "INSERT OR REPLACE INTO overrides (track_id, name, value) VALUES (?, ?, ?)",
-            (track_id, name, json.dumps(value)),
+            "INSERT OR REPLACE INTO overrides (track_id, name, value, updated) VALUES (?, ?, ?, ?)",
+            (track_id, name, json.dumps(value), time.time()),
         )
         self.conn.commit()
 

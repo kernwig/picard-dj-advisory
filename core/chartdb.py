@@ -13,11 +13,11 @@ import io
 import re
 import sqlite3
 from dataclasses import dataclass
-from html.parser import HTMLParser
 from typing import Iterable, Iterator
 
 from .comment import CHART_ORDER, WeeklyPeak, YearEndRank
 from .normalize import artist_keys, normalize_title, original_title
+from . import wikitext
 
 SCHEMA_VERSION = "1"
 
@@ -69,75 +69,31 @@ def parse_chartscraper(text: str) -> Iterator[ChartRow]:
         yield ChartRow(r["chart_date"], int(r["ranking"]), r["title"], r["artist"])
 
 
-class _WikiTables(HTMLParser):
-    """Collect the cell text of every 'wikitable' table."""
-
-    def __init__(self) -> None:
-        super().__init__(convert_charrefs=True)
-        self.tables: list[list[list[str]]] = []
-        self._depth = 0
-        self._row: list[str] | None = None
-        self._cell: list[str] | None = None
-        self._skip = 0  # inside <sup> footnote markers
-
-    def handle_starttag(self, tag, attrs):
-        if tag == "table":
-            if "wikitable" in (dict(attrs).get("class") or "") and not self._depth:
-                self.tables.append([])
-                self._depth = 1
-            elif self._depth:
-                self._depth += 1
-        elif self._depth == 1 and tag == "tr":
-            self._row = []
-        elif self._depth == 1 and tag in ("td", "th") and self._row is not None:
-            self._cell = []
-        elif tag == "sup" and self._cell is not None:
-            self._skip += 1
-
-    def handle_endtag(self, tag):
-        if tag == "table" and self._depth:
-            self._depth -= 1
-        elif tag == "sup" and self._skip:
-            self._skip -= 1
-        elif tag in ("td", "th") and self._cell is not None and self._row is not None:
-            self._row.append(re.sub(r"\s+", " ", "".join(self._cell)).strip())
-            self._cell = None
-        elif tag == "tr" and self._row is not None:
-            self.tables[-1].append(self._row)
-            self._row = None
-
-    def handle_data(self, data):
-        if self._cell is not None and not self._skip:
-            self._cell.append(data)
-
-
 def _split_titles(cell: str) -> list[str]:
     """'"A" / "B"' -> ['A', 'B']; '"A"' -> ['A']."""
     parts = re.split(r'"\s*/\s*"', cell.strip())
     return [p.strip().strip('"\u201c\u201d').strip() for p in parts if p.strip('" ')]
 
 
-def parse_wikipedia_year_end(html: str) -> list[YearEndRow]:
-    """A rendered 'Billboard Year-End Hot 100 singles of YYYY' page.
-
-    Handles rows with only [rank, title] (the artist cell spans rows above),
-    ties (two rows with the same rank), and double A-sides in one cell.
-    """
-    parser = _WikiTables()
-    parser.feed(html)
-    if not parser.tables:
+def parse_year_end_wikitext(text: str) -> list[YearEndRow]:
+    """Parse the Hot 100 year-end list from its Action API wikitext page."""
+    parsed_tables = wikitext.tables(text)
+    if not parsed_tables:
         return []
-    table = max(parser.tables, key=len)
+    table = max(parsed_tables, key=len)
     rows: list[YearEndRow] = []
     artist = ""
     for cells in table:
-        if not cells or not re.fullmatch(r"\d+", cells[0]):
+        if not cells:
             continue  # header or footer row
-        rank = int(cells[0])
+        rank_text = wikitext.plain(cells[0])
+        if not re.fullmatch(r"\d+", rank_text):
+            continue
+        rank = int(rank_text)
         if len(cells) >= 3:
-            title_cell, artist = cells[1], cells[2]
+            title_cell, artist = wikitext.plain(cells[1]), wikitext.plain(cells[2])
         elif len(cells) == 2:
-            title_cell = cells[1]  # artist carries over from the row above
+            title_cell = wikitext.plain(cells[1])  # artist carries over from the row above
         else:
             continue
         for title in _split_titles(title_cell):
@@ -255,13 +211,21 @@ def get_meta(conn: sqlite3.Connection, key: str) -> str | None:
 
 @dataclass(frozen=True)
 class WeeklyMatch:
-    id: int
+    id: int | str
     chart: str
     title: str
     artist: str
     peak: int
     peak_date: str
     weeks: int
+    source: str = "db"
+    approximate: bool = False
+    article: str = ""
+    label: str = ""
+    claude: bool = False  # a Wikipedia entry read by Claude
+    # A Wikipedia table covering several years: its range. peak_date holds the year chosen inside it.
+    year_from: int = 0
+    year_to: int = 0
 
     def as_peak(self) -> WeeklyPeak:
         return WeeklyPeak(self.chart, self.peak, int(self.peak_date[:4]))
@@ -269,12 +233,17 @@ class WeeklyMatch:
 
 @dataclass(frozen=True)
 class YearEndMatch:
-    id: int
+    id: int | str
     chart: str
     year: int
     rank: int
     title: str
     artist: str
+    source: str = "db"
+    approximate: bool = False
+    article: str = ""
+    label: str = ""
+    claude: bool = False  # a Wikipedia entry read by Claude
 
     def as_rank(self) -> YearEndRank:
         return YearEndRank(self.chart, self.year, self.rank)

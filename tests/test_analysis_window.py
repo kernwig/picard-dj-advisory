@@ -42,6 +42,7 @@ def test_analysis_window_updates_wait_cancel_and_summary():
     window.finish("Analysis cancelled.\nComplete 1   No lyrics 0   Incomplete 0")
     assert window.summary.toPlainText().startswith("Analysis cancelled.")
     assert window.cancel_button.text() == "Close"
+    assert window.review_button.isHidden()  # nothing to review
     window.close()
     assert cancelled == [True]
     app.processEvents()
@@ -56,4 +57,19 @@ def test_closing_analysis_window_requests_cancel():
     window.close()
 
     assert cancelled == [True]
+    app.processEvents()
+
+def test_review_button_after_the_run_closes_the_window_and_asks_for_review():
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    window = AnalysisWindow(2)
+    asked, cancelled = [], []
+    window.review_requested.connect(lambda: asked.append(True))
+    window.cancel_requested.connect(lambda: cancelled.append(True))
+    window.show()
+    assert window.review_button.isHidden()
+
+    window.finish("Analysis finished.", can_review=True)
+    assert not window.review_button.isHidden() and window.review_button.isDefault()
+    window.review_button.click()
+    assert asked == [True] and cancelled == [] and not window.isVisible()
     app.processEvents()

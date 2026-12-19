@@ -12,12 +12,15 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 from threading import Event
+from typing import Iterable
 
 from . import chartdb
 from .comment import CHART_ORDER
+from .wikitext import api_query_url
 
 HOT100_URL = "https://raw.githubusercontent.com/utdata/rwd-billboard-data/main/data-out/hot-100-current.csv"
 CHARTSCRAPER_BASE_URL = "https://raw.githubusercontent.com/pdp2600/chartscraper/master/ChartScraper_data/"
+YEAR_END_TITLE = "Billboard_Year-End_Hot_100_singles_of_{}"
 
 # Keep this order aligned with CHART_ORDER. Filenames were verified against
 # pdp2600/chartscraper's ChartScraper_data directory.
@@ -51,8 +54,21 @@ def year_end_years(today: date) -> list[int]:
     return list(range(1959, max(1959, last_year + 1)))
 
 
-def year_end_url(year: int) -> str:
-    return f"https://en.wikipedia.org/api/rest_v1/page/html/Billboard_Year-End_Hot_100_singles_of_{year}"
+def year_end_batches(years: Iterable[int], batch_size: int = 50) -> list[list[int]]:
+    years = list(years)
+    return [years[index : index + batch_size] for index in range(0, len(years), batch_size)]
+
+
+def year_end_query_url(years: Iterable[int]) -> str:
+    titles = "|".join(YEAR_END_TITLE.format(year) for year in years)
+    return api_query_url({
+        "action": "query",
+        "titles": titles,
+        "prop": "revisions",
+        "rvprop": "content",
+        "rvslots": "main",
+        "redirects": 1,
+    })
 
 
 def genre_url(chart: str) -> str:
@@ -104,7 +120,7 @@ def build_database(
     path: str | Path,
     hot100_text: str,
     genre_texts: dict[str, str],
-    year_end_html: dict[int, str],
+    year_end_wikitext: dict[int, str],
     today: date,
     *,
     replace: bool = True,
@@ -140,8 +156,8 @@ def build_database(
     parsed_years: dict[int, list[chartdb.YearEndRow]] = {}
     bad_years = []
     for year in requested_years:
-        html = year_end_html.get(year)
-        rows = chartdb.parse_wikipedia_year_end(html) if html is not None else []
+        text = year_end_wikitext.get(year)
+        rows = chartdb.parse_year_end_wikitext(text) if text is not None else []
         if not chartdb.check_year_end(rows):
             bad_years.append(year)
             continue

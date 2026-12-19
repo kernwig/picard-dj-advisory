@@ -8,8 +8,12 @@ Per track:
 1. Read the tags Picard has in memory.
 2. Use cached lyrics, else lyrics embedded in the file, else ask LRCLIB.
    Tracks already known to be instrumental skip the lookup.
-3. Match the chart database, detect words, apply overrides, build the comment.
-4. Set the comment on the file (and its track) in Picard's memory.
+3. Look the song up on Wikipedia when it isn't cached (charts and genre).
+4. Classify themes with Claude when a key is set and they aren't cached.
+5. Match the chart database, merge Wikipedia's entries, detect words, apply
+   overrides, build the comment.
+6. Set the comment, and the genre tag combined with Wikipedia's genres, on the
+   file (and its track) in Picard's memory.
 """
 
 from __future__ import annotations
@@ -29,7 +33,9 @@ from picard.plugin3.api import File, Track
 from . import lyrics as lyrics_lookup
 from . import paths, settings
 from . import themes as themes_lookup
+from . import wikipedia as wikipedia_lookup
 from .core import chartdb
+from .core import wikicharts
 from .core import themes as themes_core
 from .core.analysis import (
     Evaluation,
@@ -109,19 +115,60 @@ def track_info(file) -> TrackInfo:
         embedded_lyrics=embedded,
         comment=current_comment(comments),
         year=_year(md["originaldate"]) or _year(md["date"]),
+        genres=md["genre"],
     )
 
 
-def apply_comment(file, text: str) -> bool:
+def _targets(file) -> list:
+    """The file, and its track when it is matched to one."""
+    targets = [file]
+    parent = getattr(file, "parent_item", None)
+    if isinstance(parent, Track):
+        targets.append(parent)
+    return targets
+
+
+def refresh_items(file) -> None:
+    """Have Picard show changed tags on the file and its track."""
+    for obj in _targets(file):
+        obj.update()
+
+
+def _genre_values(md) -> list[str]:
+    getall = getattr(md, "getall", None)
+    if getall is not None:
+        return [str(value) for value in getall("genre")]
+    value = md["genre"]
+    if isinstance(value, (list, tuple)):
+        return [str(item) for item in value]
+    return [value] if value else []
+
+
+def apply_genres(file, genres: list[str]) -> bool:
+    """Add Wikipedia's genres to the genre tag of the file and its track (decision 12).
+
+    Picard's values come first; new ones are appended, ignoring case. True if
+    anything changed. Picard writes the tag on Save; this doesn't refresh the view.
+    """
+    if not genres:
+        return False
+    changed = False
+    for obj in _targets(file):
+        current = _genre_values(obj.metadata)
+        combined = wikicharts.union_genres(current, genres)
+        if combined != current:
+            obj.metadata["genre"] = combined
+            changed = True
+    return changed
+
+
+def apply_comment(file, text: str, refresh: bool = True) -> bool:
     """Set the comment in Picard's memory on the file and its track. True if it changed.
 
     Other empty-description comments in other languages are removed, so only
     the English one is saved. Comments with a description are left alone.
     """
-    targets = [file]
-    parent = file.parent_item
-    if isinstance(parent, Track):
-        targets.append(parent)
+    targets = _targets(file)
     changed = False
     for obj in targets:
         md = obj.metadata
@@ -131,10 +178,8 @@ def apply_comment(file, text: str) -> bool:
         if md["comment"] != text:
             md["comment"] = text
             changed = True
-    if changed:
-        file.update()
-        if len(targets) > 1:
-            targets[1].update()
+    if changed and refresh:
+        refresh_items(file)
     return changed
 
 
@@ -239,15 +284,52 @@ class Analyzer(QtCore.QObject):
         info = info or track_info(file)
         return self.cache.track_id(info.artist, info.title, info.duration, info.recording_id or None)
 
+    def _wikipedia_enabled(self) -> bool:
+        try:
+            return bool(self.api.plugin_config[settings.WIKIPEDIA_LOOKUP])
+        except KeyError:
+            return settings.DEFAULTS[settings.WIKIPEDIA_LOOKUP]
+
+    def wiki_data(self, info: TrackInfo, tid: int | None = None):
+        """The cached Wikipedia data for a track, or None (option off, not looked up, or no article)."""
+        if not self._wikipedia_enabled():
+            return None
+        cached = self.cache.get_wiki(self.track_id(None, info) if tid is None else tid)
+        if cached is None or cached.payload is None:
+            return None
+        return wikicharts.from_json(cached.payload)
+
+    def _wiki_needed(self, file, info: TrackInfo, tid: int) -> bool:
+        """Whether this track needs a Wikipedia lookup now."""
+        if not self._wikipedia_enabled() or not info.artist.strip() or not info.title.strip():
+            return False
+        if id(file) in self._refetch:
+            return True
+        cached = self.cache.get_wiki(tid)
+        return cached is None or bool(cached.payload and cached.payload.get("retry"))
+
+    def _claude_access(self, run_id: int):
+        key = settings.api_key(self.api)
+        if not key or key == self._rejected_key:
+            return None
+        return wikipedia_lookup.ClaudeAccess(
+            key,
+            settings.claude_model(self.api),
+            lambda seconds, run_id=run_id: self._on_wait(run_id, seconds),
+        )
+
     def chart_matches(self, info: TrackInfo):
         conn = self.charts()
-        if conn is None:
+        local = None
+        if conn is not None:
+            try:
+                local = chartdb.match(conn, info.artist, info.title)
+            except sqlite3.Error as e:
+                self.api.logger.error("DJ Advisory: chart matching failed for %s - %s: %s", info.artist, info.title, e)
+        wiki = self.wiki_data(info)
+        if local is None and (wiki is None or not wiki.weekly and not wiki.year_end):
             return None
-        try:
-            m = chartdb.match(conn, info.artist, info.title)
-        except sqlite3.Error as e:
-            self.api.logger.error("DJ Advisory: chart matching failed for %s - %s: %s", info.artist, info.title, e)
-            return None
+        m = wikicharts.merge(local, wiki, info.genres)
         self.api.logger.debug(
             "DJ Advisory: charts for %s - %s: %s%s",
             info.artist,
@@ -370,13 +452,14 @@ class Analyzer(QtCore.QObject):
             self._done(file)
 
     def _needs_lookup(self, file) -> bool:
-        """Whether this track will need a lyric or Claude network request."""
+        """Whether this track will need a lyric, Wikipedia or Claude network request."""
         if file.state == File.State.REMOVED:
             return False
         info = track_info(file)
         tid = self.track_id(file, info)
         cached_lyrics = self.cache.get_lyrics(tid)
         cached_themes = self.cache.get_themes(tid)
+        wikipedia_needed = self._wiki_needed(file, info, tid)
         if id(file) in self._refetch:
             if cached_lyrics is not None and cached_lyrics.source != SOURCE_USER:
                 cached_lyrics = None
@@ -403,11 +486,14 @@ class Analyzer(QtCore.QObject):
             )
         )
         return bool(
-            key
-            and key != self._rejected_key
-            and cached_themes is None
-            and has_lyrics
-            and not instrumental
+            wikipedia_needed
+            or (
+                key
+                and key != self._rejected_key
+                and cached_themes is None
+                and has_lyrics
+                and not instrumental
+            )
         )
 
     def _confirm_run(self, run: Run, uncached: int, has_key: bool) -> bool:
@@ -415,7 +501,13 @@ class Analyzer(QtCore.QObject):
         message.setIcon(QtWidgets.QMessageBox.Icon.Question)
         message.setWindowTitle("Analyze tracks?")
         message.setText(
-            confirmation_text(run.remaining, uncached, has_key, self.cache.average_timing(DEFAULT_TRACK_SECONDS))
+            confirmation_text(
+                run.remaining,
+                uncached,
+                has_key,
+                self.cache.average_timing(DEFAULT_TRACK_SECONDS),
+                self._wikipedia_enabled(),
+            )
         )
         analyze = message.addButton("Analyze", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
         cancel = message.addButton("Cancel", QtWidgets.QMessageBox.ButtonRole.RejectRole)
@@ -428,6 +520,7 @@ class Analyzer(QtCore.QObject):
         window = AnalysisWindow(len(run.items), self.api.tagger.window)
         window.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose, True)
         window.cancel_requested.connect(lambda run=run: self._cancel_run(run))
+        window.review_requested.connect(lambda run=run: self._review_run(run))
         window.destroyed.connect(lambda _obj=None, run_id=run.id: self._run_windows.pop(run_id, None))
         self._run_windows[run.id] = window
         self._update_run_window(progress)
@@ -450,8 +543,30 @@ class Analyzer(QtCore.QObject):
         progress.finished = True
         window = self._run_windows.get(progress.run.id)
         if window is not None:
-            window.finish(summary_text(progress.stats, progress.run.cancelled, progress.has_key))
+            window.finish(
+                summary_text(progress.stats, progress.run.cancelled, progress.has_key),
+                bool(self._reviewable(progress.run)),
+            )
         self._run_progress.pop(progress.run.id, None)
+
+    @staticmethod
+    def _reviewable(run: Run) -> list:
+        """The run's analyzed files that are still loaded, in the order they were queued."""
+        done = {id(item) for item in run.done}
+        return [f for f in run.items if id(f) in done and getattr(f, "state", None) != File.State.REMOVED]
+
+    def _review_run(self, run: Run) -> None:
+        """Open the review dialog on a finished run's tracks, once its progress window has closed."""
+        files = self._reviewable(run)
+        if not files:
+            return
+
+        def open_review() -> None:
+            from .ui.review_dialog import ReviewDialog  # imports this module
+
+            ReviewDialog(self, files, self.api.tagger.window).exec()
+
+        QtCore.QTimer.singleShot(0, open_review)
 
     def _on_wait(self, run_id: int, seconds: float) -> None:
         window = self._run_windows.get(run_id)
@@ -507,6 +622,8 @@ class Analyzer(QtCore.QObject):
                 cache.clear_lyrics(tid)
                 self.api.logger.debug("DJ Advisory: cleared cached lyrics for re-analyze")
             cache.clear_themes(tid)
+            if self._wikipedia_enabled():
+                cache.clear_wiki(tid)
 
         overrides = cache.get_overrides(tid)
         use_title = bool(self.api.plugin_config[settings.TITLE_INSTRUMENTAL])
@@ -546,13 +663,27 @@ class Analyzer(QtCore.QObject):
             self.api.logger.exception("DJ Advisory: analysis failed for %r", file)
             self._done(file)
 
-    def _complete(self, file, started: float, looked_up: bool) -> None:
-        """After the lyrics step: classify themes if needed, then build the comment."""
+    def _complete(self, file, started: float, looked_up: bool, wiki_done: bool = False) -> None:
+        """After lyrics and Wikipedia lookups: classify themes, then build the comment."""
         if file.state == File.State.REMOVED:
             self._done(file)
             return
         if not looked_up:
             self._failures.pop(file, None)
+        info = track_info(file)
+        tid = self.track_id(file, info)
+        if not wiki_done and self._wiki_needed(file, info, tid):
+            self.api.logger.debug("DJ Advisory: fetching Wikipedia charts and genre for %s - %s", info.artist, info.title)
+            run_id = self._active_progress.run.id if self._active_progress is not None else -1
+            claude = self._claude_access(run_id)
+            wikipedia_lookup.lookup(
+                self.api,
+                wikipedia_lookup.TrackQuery(info.artist, info.title, info.year, info.genres),
+                lambda result, error: self._on_wikipedia(file, tid, result, error, started, claude),
+                self,
+                claude,
+            )
+            return
         job = self._themes_job(file)
         if job is None:
             self.api.logger.debug(
@@ -602,6 +733,29 @@ class Analyzer(QtCore.QObject):
             on_wait=lambda seconds, run_id=run_id: self._on_wait(run_id, seconds),
         )
 
+    def _on_wikipedia(self, file, tid: int, result, error: str, started: float, claude=None) -> None:
+        """Cache a Wikipedia result. A Wikipedia failure caches nothing, so the next run tries again;
+        a Claude failure caches the parser's result marked for another try."""
+        if file.state == File.State.REMOVED:
+            self._done(file)
+            return
+        try:
+            if result is None and error:
+                self.api.logger.warning("DJ Advisory: Wikipedia lookup failed for %r: %s", file, error)
+            elif result is None:
+                self.cache.set_wiki(tid, "", None)
+                self.api.logger.debug("DJ Advisory: Wikipedia found no matching article")
+            else:
+                if error:
+                    self.api.logger.warning("DJ Advisory: Claude couldn't read %s for %r: %s", result.article, file, error)
+                    if claude is not None and error.startswith(themes_core.KEY_REJECTED):
+                        self._rejected_key = claude.api_key
+                self.cache.set_wiki(tid, result.article, wikicharts.to_json(result))
+                self.api.logger.debug("DJ Advisory: Wikipedia parsed %s", result.article)
+        except Exception:
+            self.api.logger.exception("DJ Advisory: couldn't cache Wikipedia result for %r", file)
+        self._complete(file, started, True, wiki_done=True)
+
     def _themes_job(self, file):
         """(api key, info, lyrics, track id) when the track needs a Claude call, else None."""
         key = settings.api_key(self.api)
@@ -636,7 +790,9 @@ class Analyzer(QtCore.QObject):
                 result.status,
                 time.monotonic() - started,
             )
-            apply_comment(file, result.comment)
+            genres_changed = self._apply_wiki_genres(file)
+            if apply_comment(file, result.comment, refresh=False) or genres_changed:
+                refresh_items(file)
             progress = self._active_progress
             if looked_up:
                 self.cache.record_timing(elapsed)
@@ -647,6 +803,22 @@ class Analyzer(QtCore.QObject):
             self.file_analyzed.emit(file)
             self._record_evaluation(file, result)
         self._done(file)
+
+    def _apply_wiki_genres(self, file) -> bool:
+        """Combine the genre tag with the matching infobox's genres. Runs on every analysis,
+        cached tracks included, so a re-match that resets the genres gets them back."""
+        try:
+            info = track_info(file)
+            wiki = self.wiki_data(info, self.track_id(file, info))
+            if wiki is None or not wiki.tag_genres:
+                return False
+            changed = apply_genres(file, wiki.tag_genres)
+            if changed:
+                self.api.logger.debug("DJ Advisory: genre tag now includes %s", ", ".join(wiki.tag_genres))
+            return changed
+        except Exception:
+            self.api.logger.exception("DJ Advisory: couldn't apply Wikipedia genres to %r", file)
+            return False
 
     def _done(self, file) -> None:
         active_progress = self._active_progress

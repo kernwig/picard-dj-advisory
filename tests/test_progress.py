@@ -64,6 +64,11 @@ def test_confirmation_text_with_and_without_key():
     assert "Themes will be skipped (no API key)." in without_key
 
 
+def test_confirmation_text_mentions_wikipedia_lookups_when_on():
+    assert "need lyric and Wikipedia lookups and Claude calls." in confirmation_text(30, 30, True, 5.0, True)
+    assert "need lyric and Wikipedia lookups." in confirmation_text(30, 30, False, 5.0, True)
+
+
 def test_confirmation_for_all_cached_tracks():
     text = confirmation_text(23, 0, True, 5.0)
     assert "All tracks are already analyzed" in text
